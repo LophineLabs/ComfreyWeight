@@ -94,6 +94,7 @@ class CoreTasks(
         devImports.set(project.coreExt.paper.devImports.fileExists())
         libraryFileIndex.set(indexLibraryFiles.flatMap { it.outputFile })
         libraries.from(indexLibraryFiles.map { it.libraries })
+        importConfig.set(project.coreExt.paper.importConfig.fileExists())
     }
 
     private fun SetupMinecraftSources.configureSetupMacheSources() {
@@ -189,6 +190,8 @@ class CoreTasks(
             project.coreExt.paper.rejectsDir,
             project.coreExt.paper.resourcePatchDir,
             project.coreExt.paper.featurePatchDir,
+            project.coreExt.paper.extendPatchDir,
+            project.coreExt.paper.extendConflictsDir,
             project.coreExt.paper.additionalAts,
             extractMacheSources.flatMap { it.outputDir },
             extractMacheResources.flatMap { it.outputDir },
@@ -231,6 +234,8 @@ class CoreTasks(
                 cfg.rejectsDir,
                 cfg.resourcePatchDir,
                 cfg.featurePatchDir,
+                cfg.extendPatchDir,
+                cfg.extendConflictsDir,
                 cfg.additionalAts,
                 upstreamTasks.first.applyFeaturePatches.flatMap { it.repo },
                 upstreamTasks.first.applyResourcePatches.flatMap { it.output },

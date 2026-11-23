@@ -23,6 +23,7 @@
 package io.papermc.paperweight.core.extension
 
 import io.papermc.paperweight.util.*
+import io.papermc.paperweight.util.constants.COMFREYWEIGHT_CONFIG_FILE
 import javax.inject.Inject
 import org.gradle.api.Action
 import org.gradle.api.Named
@@ -52,11 +53,19 @@ abstract class ForkConfig @Inject constructor(
     val sourcePatchDir: DirectoryProperty = objects.dirFrom(serverPatchesDir, "sources")
     val resourcePatchDir: DirectoryProperty = objects.dirFrom(serverPatchesDir, "resources")
     val featurePatchDir: DirectoryProperty = objects.dirFrom(serverPatchesDir, "features")
+    // Separated ExtendModule patch templates, kept apart from normal feature patches.
+    val extendPatchDir: DirectoryProperty = objects.dirFrom(serverPatchesDir, "extend")
+    // Output for ExtendModule patches skipped due to conflicts with downstream changes.
+    val extendConflictsDir: DirectoryProperty = objects.dirFrom(serverPatchesDir, "extend-conflicts")
 
     val buildDataDir: DirectoryProperty = objects.dirFrom(rootDirectory, "build-data")
     val devImports: RegularFileProperty = objects.fileFrom(buildDataDir, "dev-imports.txt")
     val additionalAts: RegularFileProperty = objects.fileFrom(buildDataDir, providers.provider { "$name.at" })
     val reobfMappingsPatch: RegularFileProperty = objects.fileFrom(buildDataDir, "reobf-mappings-patch.tiny")
+
+    // Combined, file-driven configuration (imported repos, name redirection and the import
+    // blacklist) so that this data does not live in the build script. See ImportConfig.
+    val importConfig: RegularFileProperty = objects.fileFrom(buildDataDir, COMFREYWEIGHT_CONFIG_FILE)
 
     val forks: Property<ForkConfig> = objects.property()
     val forksPaper: Property<Boolean> = objects.property<Boolean>().convention(forks.map { false }.orElse(true))

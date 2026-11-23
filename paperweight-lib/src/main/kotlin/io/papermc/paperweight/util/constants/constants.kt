@@ -53,6 +53,10 @@ const val MACHE_MINECRAFT_LIBRARIES_CONFIG = "macheMinecraftLibraries"
 const val MACHE_MINECRAFT_CONFIG = "macheMinecraft"
 const val MAPPED_JAR_OUTGOING_CONFIG = "mappedJarOutgoing"
 const val JST_CONFIG = "javaSourceTransformer"
+
+// File-driven, section-based configuration for ComfreyWeight (imported repos, name redirection,
+// import blacklist). Lives under each config's build-data directory next to dev-imports.txt.
+const val COMFREYWEIGHT_CONFIG_FILE = "comfreyweight.conf"
 const val DEV_BUNDLE_CONFIG = "paperweightDevelopmentBundle"
 const val MOJANG_MAPPED_SERVER_CONFIG = "mojangMappedServer"
 const val MOJANG_MAPPED_SERVER_RUNTIME_CONFIG = "mojangMappedServerRuntime"

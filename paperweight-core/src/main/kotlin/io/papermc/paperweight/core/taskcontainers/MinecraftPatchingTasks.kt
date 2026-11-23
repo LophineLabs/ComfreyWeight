@@ -30,6 +30,7 @@ import io.papermc.paperweight.core.tasks.patching.ApplyFilePatches
 import io.papermc.paperweight.core.tasks.patching.ApplyFilePatchesFuzzy
 import io.papermc.paperweight.core.tasks.patching.FixupFilePatches
 import io.papermc.paperweight.core.tasks.patching.RebuildFilePatches
+import io.papermc.paperweight.core.tasks.patching.SeparateExtendPatches
 import `fun`.bm.comfreyweight.core.tasks.patching.FeaturePatchContinueTask
 import io.papermc.paperweight.tasks.*
 import io.papermc.paperweight.util.*
@@ -54,6 +55,8 @@ class MinecraftPatchingTasks(
     private val rejectsDir: DirectoryProperty,
     private val resourcePatchDir: DirectoryProperty,
     private val featurePatchDir: DirectoryProperty,
+    private val extendPatchDir: DirectoryProperty,
+    private val extendConflictsDir: DirectoryProperty,
     private val additionalAts: RegularFileProperty,
     private val baseSources: Provider<Directory>,
     private val baseResources: Provider<Directory>,
@@ -124,6 +127,8 @@ class MinecraftPatchingTasks(
         }
         repo.set(outputSrc)
         patches.set(featurePatchDir.fileExists())
+        extendPatches.set(extendPatchDir.fileExists())
+        extendConflictDir.set(extendConflictsDir)
     }
 
     val applyPatches = tasks.register<Task>("apply${namePart}Patches") {
@@ -169,6 +174,7 @@ class MinecraftPatchingTasks(
             devImports.set(config.devImports.fileExists())
             libraryFileIndex.set(coreTasks.indexLibraryFiles.flatMap { it.outputFile })
             libraries.from(coreTasks.indexLibraryFiles.map { it.libraries })
+            importConfig.set(config.importConfig.fileExists())
         }
 
         val setup = tasks.register<SetupForkMinecraftSources>("run${configName.capitalized()}Setup") {
@@ -262,6 +268,16 @@ class MinecraftPatchingTasks(
             dependsOn(rebuildFilePatches, rebuildFeaturePatches)
         }
 
+        // After feature patches are regenerated, move ExtendModule patches out of the normal
+        // patches dir into their own template dir so they can be applied last and adapted freely.
+        val separateExtendPatches = tasks.register<SeparateExtendPatches>("separate${namePart}ExtendPatches") {
+            group()
+            description = "Separates ExtendModule feature patches from normal ones for $configName"
+            sourceDir.set(featurePatchDir)
+            extendDir.set(extendPatchDir)
+        }
+        rebuildFeaturePatches.configure { finalizedBy(separateExtendPatches) }
+
         val fixupSourcePatches = tasks.register<FixupFilePatches>("fixup${namePart}SourcePatches") {
             group()
             description = "Puts the currently tracked source changes into the $configName Minecraft sources file patches commit"
@@ -292,6 +308,7 @@ class MinecraftPatchingTasks(
                 "Commits the current working tree using the failed patch metadata, then applies remaining patches."
             repo.set(outputSrc)
             patches.set(featurePatchDir.fileExists())
+            extendConflictDir.set(extendConflictsDir)
             continueApply.set(true)
             continueTaskName.set("continue${namePart}FeaturePatches")
             printOutput.set(true)
@@ -303,6 +320,7 @@ class MinecraftPatchingTasks(
             description = "Drops the currently failed $configName Minecraft feature patch and continues applying remaining patches."
             repo.set(outputSrc)
             patches.set(featurePatchDir.fileExists())
+            extendConflictDir.set(extendConflictsDir)
             continueApply.set(true)
             dropCurrent.set(true)
             continueTaskName.set("continueDropCurrent${namePart}FeaturePatches")

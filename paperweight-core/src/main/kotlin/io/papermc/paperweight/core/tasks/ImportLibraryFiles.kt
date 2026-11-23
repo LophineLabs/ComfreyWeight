@@ -23,11 +23,14 @@
 package io.papermc.paperweight.core.tasks
 
 import com.github.salomonbrys.kotson.typeToken
+import `fun`.bm.comfreyweight.core.config.ImportConfig
 import io.papermc.paperweight.PaperweightException
 import io.papermc.paperweight.tasks.*
 import io.papermc.paperweight.util.*
 import io.papermc.paperweight.util.constants.*
+import java.nio.file.FileSystems
 import java.nio.file.Path
+import java.nio.file.PathMatcher
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.*
 import kotlinx.coroutines.CoroutineDispatcher
@@ -123,6 +126,14 @@ abstract class ImportLibraryFiles : BaseTask() {
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val devImports: RegularFileProperty
 
+    // Section-based configuration file (build-data/comfreyweight.conf). Its [blacklist] section
+    // lists glob patterns (matched against the library-relative import path, e.g.
+    // "net/minecraft/server/Foo.java"); any import matching a pattern is skipped.
+    @get:Optional
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val importConfig: RegularFileProperty
+
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
 
@@ -140,6 +151,7 @@ abstract class ImportLibraryFiles : BaseTask() {
                 gson.fromJson<Map<String, List<String>>>(reader, typeToken<Map<String, List<String>>>())
             }.flatMap { entry -> entry.value.map { LibraryImport(entry.key, it) } }.toSet()
             val patchFiles = patches.files.flatMap { it.toPath().filesMatchingRecursive("*.patch") }
+            val blacklistMatchers = buildImportBlacklist(readBlacklist())
             ioDispatcher("ImportLibraryFiles").use { dispatcher ->
                 importLibraryFiles(
                     patchFiles,
@@ -149,9 +161,15 @@ abstract class ImportLibraryFiles : BaseTask() {
                     index,
                     true,
                     dispatcher,
+                    blacklistMatchers,
                 )
             }
         }
+    }
+
+    private fun readBlacklist(): List<String> {
+        val file = importConfig.pathOrNull ?: return emptyList()
+        return ImportConfig.parse(file).blacklist
     }
 
     private fun importLibraryFiles(
@@ -162,18 +180,28 @@ abstract class ImportLibraryFiles : BaseTask() {
         index: Set<LibraryImport>,
         printOutput: Boolean,
         dispatcher: CoroutineDispatcher,
+        blacklistMatchers: List<PathMatcher>,
     ) = runBlocking {
         // Import library classes
         val allImports = findLibraryImports(importsFile, libFiles, index, patches, dispatcher)
-        val importsByLib = allImports.groupBy { it.libraryFileName }
-        logger.log(if (printOutput) LogLevel.LIFECYCLE else LogLevel.DEBUG, "Importing {} classes from library sources...", allImports.size)
+        val imports = allImports.filterNot { isImportBlacklisted(it.importFilePath, blacklistMatchers) }
+        val blocked = allImports.size - imports.size
+        if (blocked > 0) {
+            logger.log(
+                if (printOutput) LogLevel.LIFECYCLE else LogLevel.DEBUG,
+                "Skipped {} class(es) from library imports via the import blacklist...",
+                blocked,
+            )
+        }
+        val importsByLib = imports.groupBy { it.libraryFileName }
+        logger.log(if (printOutput) LogLevel.LIFECYCLE else LogLevel.DEBUG, "Importing {} classes from library sources...", imports.size)
 
-        for ((libraryFileName, imports) in importsByLib) {
+        for ((libraryFileName, libImports) in importsByLib) {
             val libFile = libFiles.firstOrNull { it.name == libraryFileName }
-                ?: throw PaperweightException("Failed to find library: $libraryFileName for classes ${imports.map { it.importFilePath }}")
+                ?: throw PaperweightException("Failed to find library: $libraryFileName for classes ${libImports.map { it.importFilePath }}")
             launch(dispatcher) {
                 libFile.openZipSafe().use { zipFile ->
-                    for (import in imports) {
+                    for (import in libImports) {
                         val outputFile = targetDir.resolve(import.importFilePath)
                         if (outputFile.exists()) {
                             continue
@@ -253,4 +281,20 @@ private fun FileCollection.sourcesJars(): List<Path> {
         throw PaperweightException("No library files found")
     }
     return libFiles
+}
+
+// Builds path matchers for the import blacklist. Patterns are treated as globs and are matched
+// against the library-relative import path using the default filesystem, so matching is consistent
+// with how the import path is turned into a Path in [isImportBlacklisted].
+internal fun buildImportBlacklist(patterns: List<String>?): List<PathMatcher> {
+    val fs = FileSystems.getDefault()
+    return patterns?.filter { it.isNotBlank() }?.map { fs.getPathMatcher("glob:${it.trim()}") } ?: emptyList()
+}
+
+internal fun isImportBlacklisted(importFilePath: String, matchers: List<PathMatcher>): Boolean {
+    if (matchers.isEmpty()) {
+        return false
+    }
+    val path = FileSystems.getDefault().getPath(importFilePath)
+    return matchers.any { it.matches(path) }
 }

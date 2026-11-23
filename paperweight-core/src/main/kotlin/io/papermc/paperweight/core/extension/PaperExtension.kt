@@ -23,6 +23,7 @@
 package io.papermc.paperweight.core.extension
 
 import io.papermc.paperweight.util.*
+import io.papermc.paperweight.util.constants.COMFREYWEIGHT_CONFIG_FILE
 import javax.inject.Inject
 import org.gradle.api.Project
 import org.gradle.api.file.DirectoryProperty
@@ -38,6 +39,10 @@ abstract class PaperExtension @Inject constructor(objects: ObjectFactory, projec
     val sourcePatchDir: DirectoryProperty = objects.dirFrom(serverPatchesDir, "sources")
     val resourcePatchDir: DirectoryProperty = objects.dirFrom(serverPatchesDir, "resources")
     val featurePatchDir: DirectoryProperty = objects.dirFrom(serverPatchesDir, "features")
+    // Separated ExtendModule patch templates, kept apart from normal feature patches.
+    val extendPatchDir: DirectoryProperty = objects.dirFrom(serverPatchesDir, "extend")
+    // Output for ExtendModule patches skipped due to conflicts with downstream changes.
+    val extendConflictsDir: DirectoryProperty = objects.dirFrom(serverPatchesDir, "extend-conflicts")
 
     @Suppress("MemberVisibilityCanBePrivate")
     val buildDataDir: DirectoryProperty = objects.dirFrom(rootDirectory, "build-data")
@@ -45,4 +50,8 @@ abstract class PaperExtension @Inject constructor(objects: ObjectFactory, projec
     val additionalAts: RegularFileProperty = objects.fileFrom(buildDataDir, "paper.at")
     val reobfMappingsPatch: RegularFileProperty = objects.fileFrom(buildDataDir, "reobf-mappings-patch.tiny")
     val mappingsPatch: RegularFileProperty = objects.fileProperty()
+
+    // Combined, file-driven configuration (imported repos, name redirection and the import
+    // blacklist) so that this data does not live in the build script. See ImportConfig.
+    val importConfig: RegularFileProperty = objects.fileFrom(buildDataDir, COMFREYWEIGHT_CONFIG_FILE)
 }
