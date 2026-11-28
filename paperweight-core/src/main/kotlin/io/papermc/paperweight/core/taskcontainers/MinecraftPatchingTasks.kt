@@ -30,6 +30,7 @@ import io.papermc.paperweight.core.tasks.patching.ApplyFilePatches
 import io.papermc.paperweight.core.tasks.patching.ApplyFilePatchesFuzzy
 import io.papermc.paperweight.core.tasks.patching.FixupFilePatches
 import io.papermc.paperweight.core.tasks.patching.RebuildFilePatches
+import io.papermc.paperweight.core.tasks.patching.FixupExtendPatches
 import io.papermc.paperweight.core.tasks.patching.SeparateExtendPatches
 import `fun`.bm.comfreyweight.core.tasks.patching.FeaturePatchContinueTask
 import io.papermc.paperweight.tasks.*
@@ -129,6 +130,7 @@ class MinecraftPatchingTasks(
         patches.set(featurePatchDir.fileExists())
         extendPatches.set(extendPatchDir.fileExists())
         extendConflictDir.set(extendConflictsDir)
+        fixupTaskName.set("fixup${namePart}ExtendPatches")
     }
 
     val applyPatches = tasks.register<Task>("apply${namePart}Patches") {
@@ -278,6 +280,18 @@ class MinecraftPatchingTasks(
         }
         rebuildFeaturePatches.configure { finalizedBy(separateExtendPatches) }
 
+        // Rebase interrupted ExtendModule patches onto downstream changes and continue, so a
+        // conflicting extension patch need not be dropped or fully resolved by hand.
+        tasks.register<FixupExtendPatches>("fixup${namePart}ExtendPatches") {
+            group = "continue"
+            description = "Rebases conflicting ExtendModule patches onto downstream changes (downstream wins on shared classes), then continues applying them."
+            repo.set(outputSrc)
+            extendPatches.set(extendPatchDir)
+            extendConflictDir.set(extendConflictsDir)
+            fixupTaskName.set("fixup${namePart}ExtendPatches")
+            doNotTrackState("Always run when requested")
+        }
+
         val fixupSourcePatches = tasks.register<FixupFilePatches>("fixup${namePart}SourcePatches") {
             group()
             description = "Puts the currently tracked source changes into the $configName Minecraft sources file patches commit"
@@ -309,6 +323,7 @@ class MinecraftPatchingTasks(
             repo.set(outputSrc)
             patches.set(featurePatchDir.fileExists())
             extendConflictDir.set(extendConflictsDir)
+            fixupTaskName.set("fixup${namePart}ExtendPatches")
             continueApply.set(true)
             continueTaskName.set("continue${namePart}FeaturePatches")
             printOutput.set(true)
@@ -321,6 +336,7 @@ class MinecraftPatchingTasks(
             repo.set(outputSrc)
             patches.set(featurePatchDir.fileExists())
             extendConflictDir.set(extendConflictsDir)
+            fixupTaskName.set("fixup${namePart}ExtendPatches")
             continueApply.set(true)
             dropCurrent.set(true)
             continueTaskName.set("continueDropCurrent${namePart}FeaturePatches")

@@ -69,6 +69,11 @@ abstract class ApplyFeaturePatches : ControllableOutputTask() {
     @get:Internal
     abstract val continueTaskName: Property<String>
 
+    // Task the downstream maintainer runs to rebase a conflicting ExtendModule patch onto the
+    // current, already-patched tree (see FixupExtendPatches). Used only for the failure message.
+    @get:Internal
+    abstract val fixupTaskName: Property<String>
+
     // When an ExtendModule patch conflicts with already-applied (downstream) changes it is skipped
     // instead of failing the build, and the pieces needed to adapt it are written here:
     //   <dir>/patches/<name>.patch      the original extension patch
@@ -159,6 +164,7 @@ abstract class ApplyFeaturePatches : ControllableOutputTask() {
         printOutput = printOutput.get(),
         verbose = verbose.get(),
         extendConflictDir = extendConflictDir.orNull?.path,
+        fixupTaskName = fixupTaskName.orNull ?: name,
     )
 
     companion object {
@@ -173,6 +179,7 @@ internal class FeaturePatchOperations(
     private val printOutput: Boolean,
     private val verbose: Boolean,
     private val extendConflictDir: Path? = null,
+    private val fixupTaskName: String = "fixupExtendPatches",
 ) {
     private val skippedExtensionPatches = mutableListOf<String>()
 
@@ -293,16 +300,26 @@ internal class FeaturePatchOperations(
 
             rollbackFailedPatch(git, outputDir)
 
-            // Extension (ExtendModule) patches are applied last and must never break the build:
-            // on conflict we skip the patch and emit the pieces needed to adapt it, then carry on.
+            // Extension (ExtendModule) patches are applied last and may conflict with downstream
+            // changes. Do not silently skip: emit the adaptation artifacts, retain the failure state
+            // and stop, so the downstream maintainer runs the fixup task to rebase the patch.
             if (patch.isExtendModulePatch()) {
                 handleExtensionConflict(git, outputDir, patch)
-                skippedExtensionPatches += patch.fileName.toString()
-                logger.warn(
-                    "Skipped conflicting extension patch ${patch.fileName}" +
-                        (extendConflictDir?.let { " (artifacts written to $it)" } ?: "")
+                saveFeaturePatchContinueState(
+                    outputDir,
+                    FeaturePatchContinueState(
+                        failedPatch = patch.fileName.toString(),
+                        remainingPatches = patches.drop(index + 1).map { it.fileName.toString() },
+                    )
                 )
-                continue
+                logger.error("***   Failed to apply ExtendModule patch ${patch.fileName}.")
+                logger.error("***   It conflicts with changes already applied by downstream patches.")
+                extendConflictDir?.let { logger.error("***   Adaptation artifacts written to $it") }
+                logger.error("***   Run the fixup task to rebase it (downstream wins on shared classes):")
+                logger.error("***     ./gradlew $fixupTaskName")
+                throw PaperweightException(
+                    "ExtendModule patch ${patch.fileName} conflicts with downstream changes; run $fixupTaskName"
+                )
             }
 
             saveFeaturePatchContinueState(
@@ -332,7 +349,7 @@ internal class FeaturePatchOperations(
     }
 
     /**
-     * Handles a conflicting extension patch by skipping it (the build keeps going) and emitting
+     * Handles a conflicting extension patch by emitting (the build then stops for a fixup) and emitting
      * the material needed to adapt it onto the current, already-patched tree:
      *  - the hunks that still apply cleanly, as a diff ("a patch of the patch"),
      *  - the hunks that could not apply, as `*.rej` files,
@@ -389,6 +406,110 @@ internal class FeaturePatchOperations(
             // Skip: undo the partial application so the build reflects only non-extension patches.
             git("reset", "--hard", "HEAD").runSilently(silenceErr = true)
             git("clean", "-ffd").runSilently(silenceErr = true)
+        }
+    }
+
+    /**
+     * Rebases the interrupted ExtendModule patch onto the current tree and continues.
+     *
+     * Resolution rule: where a downstream patch already changed a class that the extension patch
+     * also touches, the downstream change is kept (the extension hunks for that class are dropped);
+     * classes that only the extension defines are still applied. The resolved change is committed
+     * and the ExtendModule template in [patches] is overwritten with the rebased patch so the next
+     * apply runs cleanly. Remaining extension patches are then applied the same way.
+     */
+    fun fixupInterruptedExtension(
+        repo: Path,
+        patches: Path,
+    ) {
+        Git.checkForGit()
+
+        val git = Git(repo)
+        val state = loadFeaturePatchContinueState(repo)
+            ?: throw PaperweightException("No interrupted ExtendModule patch to fix up. Run the apply feature patches task first.")
+
+        git("am", "--quit").runSilently(silenceErr = true)
+        git("reset", "--hard", "HEAD").runSilently(silenceErr = true)
+        git("clean", "-ffd").runSilently(silenceErr = true)
+
+        val failedPatch = patches.resolve(state.failedPatch)
+        if (!failedPatch.isRegularFile()) {
+            throw PaperweightException("Failed ExtendModule patch ${state.failedPatch} is not present in $patches")
+        }
+        rebaseExtensionPatch(git, repo, failedPatch)
+        clearFeaturePatchContinueState(repo)
+
+        val remaining = state.remainingPatches.map { name ->
+            val patch = patches.resolve(name)
+            if (!patch.isRegularFile()) {
+                throw PaperweightException("Remaining ExtendModule patch $name is not present in $patches")
+            }
+            patch
+        }
+        if (remaining.isEmpty()) {
+            if (printOutput) {
+                logger.lifecycle("No remaining ExtendModule patches after fixup")
+            }
+            return
+        }
+        applyGitPatches(git, "server repo", repo, remaining)
+    }
+
+    private fun rebaseExtensionPatch(git: Git, repoPath: Path, patch: Path) {
+        val diffText = patch.readLines().dropWhile { !it.startsWith("diff --git") }.joinToString("\n")
+        val tmp = Files.createTempFile("comfreyweight-fixup-", ".patch")
+        try {
+            tmp.writeText(diffText + "\n")
+            git("apply", "--reject", tmp.absolutePathString()).runSilently(silenceErr = true)
+
+            val rejects = Files.walk(repoPath).use { stream ->
+                stream.filter { it.name.endsWith(".rej") && it.isRegularFile() }.toList()
+            }
+            for (rej in rejects) {
+                val conflicted = rej.parent.resolve(rej.name.removeSuffix(".rej"))
+                val rel = repoPath.relativize(conflicted).invariantSeparatorsPathString
+                if (git("ls-files", "--error-unmatch", rel).runSilently(silenceErr = true) == 0) {
+                    git("checkout", "HEAD", "--", rel).runSilently(silenceErr = true)
+                } else if (conflicted.exists()) {
+                    conflicted.deleteForcefully()
+                }
+                rej.deleteForcefully()
+            }
+        } finally {
+            tmp.deleteForcefully()
+        }
+
+        val dirty = git("status", "--porcelain").getText()
+        if (dirty.isBlank()) {
+            if (printOutput) {
+                logger.lifecycle("ExtendModule patch ${patch.fileName} is fully superseded by downstream changes; nothing kept")
+            }
+        } else {
+            commitWithPatchMetadata(git, repoPath, patch)
+            exportHeadPatch(git, patch)
+            if (printOutput) {
+                logger.lifecycle("Rebased ExtendModule patch ${patch.fileName} onto downstream changes")
+            }
+        }
+        recordFixupResult(patch)
+    }
+
+    private fun exportHeadPatch(git: Git, patch: Path) {
+        val rebased = git(
+            "format-patch", "-1", "HEAD", "--stdout",
+            "--zero-commit", "--full-index", "--no-signature", "--no-stat", "-N",
+        ).getText()
+        patch.writeText(rebased)
+    }
+
+    private fun recordFixupResult(patch: Path) {
+        val conflict = extendConflictDir ?: return
+        conflict.resolve("patches").resolve(patch.fileName.toString()).deleteForcefully()
+        conflict.resolve("applied").resolve(patch.fileName.toString()).deleteForcefully()
+        val indexFile = conflict.resolve("index.txt")
+        if (indexFile.isRegularFile()) {
+            val kept = indexFile.readLines().filter { it != patch.fileName.toString() }
+            indexFile.writeText(if (kept.isEmpty()) "" else kept.joinToString("\n") + "\n")
         }
     }
 

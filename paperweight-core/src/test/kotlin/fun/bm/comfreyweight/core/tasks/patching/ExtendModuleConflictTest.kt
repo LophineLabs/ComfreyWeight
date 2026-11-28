@@ -1,15 +1,18 @@
 package `fun`.bm.comfreyweight.core.tasks.patching
 
+import io.papermc.paperweight.PaperweightException
 import io.papermc.paperweight.core.tasks.patching.ApplyFeaturePatches
 import io.papermc.paperweight.tasks.TaskTest
 import io.papermc.paperweight.util.Git
 import java.nio.file.Path
 import kotlin.io.path.copyTo
 import kotlin.io.path.createDirectories
+import kotlin.io.path.exists
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.BeforeTest
+import kotlin.test.assertFailsWith
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -45,13 +48,15 @@ class ExtendModuleConflictTest : TaskTest() {
         applyTask.printOutput.set(true)
         applyTask.verbose.set(true)
 
-        // The build must NOT fail on a conflicting extension patch.
-        applyTask.run()
+        // A conflicting extension patch now stops the build so it can be rebased via the fixup task.
+        assertFailsWith<PaperweightException> { applyTask.run() }
 
         val source = repo.resolve("Test.java").readText()
         assertTrue(source.contains("return \"a1\";"), "normal patch 0001 should be applied")
         assertTrue(source.contains("return \"b3\";"), "normal patch 0003 should be applied")
-        assertFalse(source.contains("EXT_MARKER"), "conflicting extension patch must be skipped")
+        assertFalse(source.contains("EXT_MARKER"), "conflicting extension patch must not be applied")
+        // The failure is retained so the fixup task can pick it up.
+        assertTrue(repo.resolve(".git/patch-apply-failed").exists(), "continue state should be recorded")
 
         // The original extension patch is preserved for adaptation.
         assertTrue(

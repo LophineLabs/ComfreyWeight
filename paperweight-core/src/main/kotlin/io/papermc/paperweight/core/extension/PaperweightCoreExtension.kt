@@ -28,6 +28,7 @@ import org.gradle.api.Action
 import org.gradle.api.NamedDomainObjectContainer
 import org.gradle.api.Project
 import org.gradle.api.model.ObjectFactory
+import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.kotlin.dsl.*
@@ -40,6 +41,10 @@ abstract class PaperweightCoreExtension @Inject constructor(objects: ObjectFacto
     val bundlerJarName: Property<String> = objects.property<String>().convention("paper")
 
     val macheRepo: Property<String> = objects.property<String>().convention(PAPER_MAVEN_REPO_URL)
+
+    // Optional server jar compiled WITHOUT ExtendModule patches (version 1). When set, the clip is
+    // built with staged base->part patches so individual parts can be disabled at runtime.
+    val baseServerJar: RegularFileProperty = objects.fileProperty()
 
     val gitFilePatches: Property<Boolean> = objects.property<Boolean>().convention(false)
     val filterPatches: Property<Boolean> = objects.property<Boolean>().convention(true)

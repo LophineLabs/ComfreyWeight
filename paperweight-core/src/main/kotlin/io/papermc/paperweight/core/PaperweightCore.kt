@@ -147,6 +147,7 @@ abstract class PaperweightCore : Plugin<Project> {
             tasks.extractFromBundler.flatMap { it.serverLibrariesList },
             tasks.downloadServerJar.flatMap { it.outputJar },
             serverJar,
+            ext.baseServerJar,
             ext.minecraftVersion,
         )
 

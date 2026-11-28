@@ -23,6 +23,8 @@
 package io.papermc.paperweight.core.taskcontainers
 
 import com.google.gson.JsonObject
+import io.papermc.paperweight.core.tasks.patching.ScanExtendPartsManifest
+import io.papermc.paperweight.core.util.coreExt
 import io.papermc.paperweight.tasks.*
 import io.papermc.paperweight.util.*
 import io.papermc.paperweight.util.constants.*
@@ -32,6 +34,7 @@ import org.gradle.api.Project
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.file.RegularFile
+import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.plugins.JavaPlugin
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.TaskProvider
@@ -46,13 +49,45 @@ class PaperclipTasks(
     private val serverLibrariesList: Provider<RegularFile>,
     private val vanillaJar: Provider<RegularFile>,
     serverJar: Provider<RegularFile>,
+    baseServerJar: RegularFileProperty,
     private val mcVersion: Provider<String>
 ) {
+    val scanExtendParts: TaskProvider<ScanExtendPartsManifest>
+    val baseBundlerJar: TaskProvider<CreateBundlerJar>
+
     init {
         val (createBundlerJar, createPaperclipJar) = project.createTasks()
 
         createBundlerJar.serverJar(serverJar)
-        createPaperclipJar.bundlerJar(createBundlerJar)
+
+        // Register the scan task to extract part identifiers from ExtendModule patches
+        scanExtendParts = project.tasks.register<ScanExtendPartsManifest>("scanExtendPartsManifest") {
+            group = "bundling internal"
+            description = "Scans ExtendModule patch files to produce a file-to-part mapping manifest"
+            extendPatchDir.set(project.coreExt.activeFork.get().extendPatchDir)
+        }
+
+        // Version 1 bundler: identical to the full bundler but with the server version artifact
+        // replaced by a jar compiled WITHOUT ExtendModule patches. Enabled only when the build sets
+        // coreExt.baseServerJar; it drives CreatePaperclipJar's staged base->part patches.list so
+        // -Dmorninggloryclip.disablePart can drop individual parts at runtime.
+        baseBundlerJar = project.tasks.register<CreateBundlerJar>("createBaseBundlerJar") {
+            group = "bundling"
+            description = "Build a runnable bundler jar without ExtendModule patches (version 1). Requires paperweight.baseServerJar to be set."
+
+            paperclip.from(project.configurations.named(PAPERCLIP_CONFIG))
+            mainClass.set(mainClassString)
+            outputZip.set(project.layout.buildDirectory.file(project.jarName("bundler", "Base").map { "libs/$it" }))
+        }
+        baseBundlerJar.serverJar(baseServerJar)
+
+        createPaperclipJar.configure {
+            if (baseServerJar.isPresent) {
+                baseBundlerJar.set(this@PaperclipTasks.baseBundlerJar.flatMap { it.outputZip })
+            }
+        }
+
+        createPaperclipJar.bundlerJar(createBundlerJar, scanExtendParts)
     }
 
     private fun Project.createTasks(
@@ -133,12 +168,17 @@ class PaperclipTasks(
 
     private fun TaskProvider<CreatePaperclipJar>.bundlerJar(
         createBundlerJar: TaskProvider<CreateBundlerJar>,
+        scanExtendParts: TaskProvider<ScanExtendPartsManifest>,
         op: Action<CreatePaperclipJar> = Action {},
     ) = configure {
         originalBundlerJar.set(vanillaJar)
         bundlerJar.set(createBundlerJar.flatMap { it.outputZip })
         mcVersion.set(this@PaperclipTasks.mcVersion)
         rootProjectName.set(project.rootProject.name)
+
+        // Wire the parts manifest (only effective when baseBundlerJar is also set externally)
+        extendPartsManifest.set(scanExtendParts.flatMap { it.outputManifest })
+        dependsOn(scanExtendParts)
 
         op.execute(this)
     }

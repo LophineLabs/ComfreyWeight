@@ -38,6 +38,7 @@ import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.kotlin.dsl.*
@@ -53,6 +54,17 @@ abstract class CreatePaperclipJar : JavaLauncherZippedTask() {
 
     @get:Classpath
     abstract val bundlerJar: RegularFileProperty
+
+    // Optional: the bundler jar built WITHOUT ExtendModule patches (version 1).
+    @get:Classpath
+    @get:org.gradle.api.tasks.Optional
+    abstract val baseBundlerJar: RegularFileProperty
+
+    // Optional: JSON mapping of file paths to their ExtendModule part identifier.
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    @get:org.gradle.api.tasks.Optional
+    abstract val extendPartsManifest: RegularFileProperty
 
     @get:Input
     abstract val mcVersion: Property<String>
@@ -78,14 +90,21 @@ abstract class CreatePaperclipJar : JavaLauncherZippedTask() {
     }
 
     override fun run(rootDir: Path) {
-        // Vanilla's URL uses a SHA1 hash of the vanilla server jar
         val patchEntries: List<PatchEntry>
         bundlerJar.path.openZipSafe().use { newBundlerFs ->
             originalBundlerJar.path.openZipSafe().use { originalBundlerFs ->
                 val originalBundlerRoot = originalBundlerFs.getPath("/")
                 val newBundlerRoot = newBundlerFs.getPath("/")
 
-                patchEntries = createPatches(rootDir, newBundlerRoot, originalBundlerRoot)
+                if (baseBundlerJar.isPresent) {
+                    baseBundlerJar.path.openZipSafe().use { baseBundlerFs ->
+                        val baseBundlerRoot = baseBundlerFs.getPath("/")
+                        val partsMapping = loadPartsMapping()
+                        patchEntries = createStagedPatches(rootDir, originalBundlerRoot, baseBundlerRoot, newBundlerRoot, partsMapping)
+                    }
+                } else {
+                    patchEntries = createPatches(rootDir, newBundlerRoot, originalBundlerRoot)
+                }
             }
         }
 
@@ -113,6 +132,125 @@ abstract class CreatePaperclipJar : JavaLauncherZippedTask() {
             System.getenv("BUILD_NUMBER") ?: "DEV"
         )
         rootDir.resolve(BuildInfo.FILE).writeText(buildInfo.toString())
+    }
+
+    private fun loadPartsMapping(): Map<String, String> {
+        val manifest = extendPartsManifest.pathOrNull ?: return emptyMap()
+        return gson.fromJson<Map<String, String>>(manifest)
+    }
+
+    private fun createStagedPatches(
+        rootDir: Path,
+        originalBundlerRoot: Path,
+        baseBundlerRoot: Path,
+        fullBundlerRoot: Path,
+        partsMapping: Map<String, String>
+    ): List<PatchEntry> {
+        val queue = workerExecutor.processIsolation {
+            forkOptions.jvmArgs(jvmargs.get())
+            forkOptions.executable(launcher.get().executablePath.path.absolutePathString())
+        }
+
+        val patchJobs = mutableListOf<PatchJob>()
+
+        val originalVersions = FileEntry.parse(originalBundlerRoot.resolve(FileEntry.VERSIONS_LIST))
+        val baseVersions = FileEntry.parse(baseBundlerRoot.resolve(FileEntry.VERSIONS_LIST))
+        val fullVersions = FileEntry.parse(fullBundlerRoot.resolve(FileEntry.VERSIONS_LIST))
+
+        val originalLibraries = FileEntry.parse(originalBundlerRoot.resolve(FileEntry.LIBRARIES_LIST), ModuleId::parse)
+        val baseLibraries = FileEntry.parse(baseBundlerRoot.resolve(FileEntry.LIBRARIES_LIST), ModuleId::parse)
+        val fullLibraries = FileEntry.parse(fullBundlerRoot.resolve(FileEntry.LIBRARIES_LIST), ModuleId::parse)
+
+        // Copy all files from the full bundler as the base for patch output
+        fullBundlerRoot.copyRecursivelyTo(rootDir)
+
+        val libraryChanges = gson.fromJson<List<LibraryChange>>(libraryChangesJson)
+
+        // Stage 1: base patches (vanilla -> base)
+        for (baseVersion in baseVersions) {
+            val originalVersion = originalVersions.firstOrNull { it.id == baseVersion.id } ?: continue
+            if (baseVersion.hash == originalVersion.hash) {
+                EntryLocation.VERSION.removeEntry(rootDir, baseVersion.path)
+                continue
+            }
+            patchJobs += queue.submitPatchJob(rootDir, originalBundlerRoot, baseBundlerRoot, originalVersion, baseVersion, EntryLocation.VERSION)
+        }
+
+        for (baseLibrary in baseLibraries) {
+            val originalLibrary = originalLibraries.firstOrNull { it.id == baseLibrary.id } ?: continue
+            if (baseLibrary.hash != originalLibrary.hash) {
+                patchJobs += queue.submitPatchJob(rootDir, originalBundlerRoot, baseBundlerRoot, originalLibrary, baseLibrary, EntryLocation.LIBRARY)
+            }
+        }
+
+        for (libraryChange in libraryChanges) {
+            val originalLibrary = originalLibraries.firstOrNull { it.id == libraryChange.inputId } ?: continue
+            val baseLibrary = baseLibraries.firstOrNull { it.id == libraryChange.outputId } ?: continue
+            if (baseLibrary.hash != originalLibrary.hash) {
+                patchJobs += queue.submitPatchJob(rootDir, originalBundlerRoot, baseBundlerRoot, originalLibrary, baseLibrary, EntryLocation.LIBRARY)
+            }
+        }
+
+        queue.await()
+
+        // Stage 2: part patches (base -> full)
+        val partQueue = workerExecutor.processIsolation {
+            forkOptions.jvmArgs(jvmargs.get())
+            forkOptions.executable(launcher.get().executablePath.path.absolutePathString())
+        }
+        val partJobs = mutableListOf<PatchJob>()
+
+        for (fullVersion in fullVersions) {
+            val baseVersion = baseVersions.firstOrNull { it.id == fullVersion.id } ?: continue
+            if (fullVersion.hash == baseVersion.hash) continue
+            val part = partsMapping[fullVersion.path] ?: partsMapping.entries
+                .firstOrNull { (k, _) -> fullVersion.path.contains(k) }?.value ?: ""
+            partJobs += partQueue.submitPatchJob(rootDir, baseBundlerRoot, fullBundlerRoot, baseVersion, fullVersion, EntryLocation.VERSION, part)
+        }
+
+        for (fullLibrary in fullLibraries) {
+            val baseLibrary = baseLibraries.firstOrNull { it.id == fullLibrary.id } ?: continue
+            if (fullLibrary.hash == baseLibrary.hash) continue
+            val part = partsMapping[fullLibrary.path] ?: partsMapping.entries
+                .firstOrNull { (k, _) -> fullLibrary.path.contains(k) }?.value ?: ""
+            partJobs += partQueue.submitPatchJob(rootDir, baseBundlerRoot, fullBundlerRoot, baseLibrary, fullLibrary, EntryLocation.LIBRARY, part)
+        }
+
+        partQueue.await()
+
+        // Collect all patch entries
+        val result = mutableListOf<PatchEntry>()
+
+        for (job in patchJobs) {
+            val patchLocation = job.entryLocation.resolve(rootDir)
+            val patchHash = job.patchFile.sha256asHex()
+            result += PatchEntry(
+                job.entryLocation,
+                job.originalEntry.hash,
+                patchHash,
+                job.newEntry.hash,
+                job.originalEntry.path,
+                job.patchFile.relativeTo(patchLocation).invariantSeparatorsPathString,
+                job.newEntry.path
+            )
+        }
+
+        for (job in partJobs) {
+            val patchLocation = job.entryLocation.resolve(rootDir)
+            val patchHash = job.patchFile.sha256asHex()
+            result += PatchEntry(
+                job.entryLocation,
+                job.originalEntry.hash,
+                patchHash,
+                job.newEntry.hash,
+                job.originalEntry.path,
+                job.patchFile.relativeTo(patchLocation).invariantSeparatorsPathString,
+                job.newEntry.path,
+                job.part
+            )
+        }
+
+        return result
     }
 
     private fun createPatches(rootDir: Path, newBundlerRoot: Path, originalBundlerRoot: Path): List<PatchEntry> {
@@ -200,7 +338,8 @@ abstract class CreatePaperclipJar : JavaLauncherZippedTask() {
         newRoot: Path,
         originalEntry: FileEntry<*>,
         newEntry: FileEntry<*>,
-        location: EntryLocation
+        location: EntryLocation,
+        part: String = ""
     ): PatchJob {
         val outputFile = location.resolve(rootDir, newEntry.path)
         outputFile.deleteForcefully()
@@ -222,7 +361,7 @@ abstract class CreatePaperclipJar : JavaLauncherZippedTask() {
             this.outputFile.set(patchFile)
         }
 
-        return PatchJob(originalEntry, newEntry, patchFile, location)
+        return PatchJob(originalEntry, newEntry, patchFile, location, part)
     }
 
     abstract class PaperclipAction : WorkAction<PaperclipParameters> {
@@ -259,7 +398,8 @@ abstract class CreatePaperclipJar : JavaLauncherZippedTask() {
         val originalEntry: FileEntry<*>,
         val newEntry: FileEntry<*>,
         val patchFile: Path,
-        val entryLocation: EntryLocation
+        val entryLocation: EntryLocation,
+        val part: String = ""
     )
 
     data class PatchEntry(
@@ -269,7 +409,8 @@ abstract class CreatePaperclipJar : JavaLauncherZippedTask() {
         val outputHash: String,
         val originalPath: String,
         val patchPath: String,
-        val outputPath: String
+        val outputPath: String,
+        val part: String = ""
     ) {
         override fun toString(): String {
             val joiner = StringJoiner("\t")
@@ -280,6 +421,9 @@ abstract class CreatePaperclipJar : JavaLauncherZippedTask() {
             joiner.add(originalPath)
             joiner.add(patchPath)
             joiner.add(outputPath)
+            if (part.isNotEmpty()) {
+                joiner.add(part)
+            }
             return joiner.toString()
         }
 

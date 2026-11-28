@@ -59,13 +59,44 @@ class ImportConfig private constructor(private val sections: Map<String, List<St
     /** Raw imported repository/path entries. */
     val repos: List<String> get() = section(SECTION_REPOS)
 
+    /**
+     * Imported repositories parsed from `[repos]` entries of the form `name = url[@ref]`.
+     * For https/ssh URLs the trailing `@ref` (branch/tag/sha) is only split off when it is not part
+     * of an `git@host:` scp-style prefix.
+     */
+    fun parsedRepos(): List<RepoSpec> = repos.mapNotNull { line ->
+        val eq = line.indexOf('=')
+        if (eq < 0) return@mapNotNull null
+        val name = line.substring(0, eq).trim()
+        val value = line.substring(eq + 1).trim()
+        if (name.isEmpty() || value.isEmpty()) return@mapNotNull null
+        if (value.startsWith("git@")) {
+            RepoSpec(name, value, null)
+        } else {
+            val at = value.lastIndexOf('@')
+            if (at > 0) RepoSpec(name, value.substring(0, at).trim(), value.substring(at + 1).trim())
+            else RepoSpec(name, value, null)
+        }
+    }
+
     /** Raw class and variable redirection entries. */
     val redirect: List<String> get() = section(SECTION_REDIRECT)
+
+    /** Raw [extend] entries of the form "<part> = <module>", mapping a slice to its owning module. */
+    val extend: List<String> get() = section(SECTION_EXTEND)
+
+    /** Module that owns the given slice/part, resolved from [extend]; null when unmapped. */
+    fun moduleFor(part: String): String? =
+        extend.firstNotNullOfOrNull { line ->
+            val pair = line.split('=', ':', limit = 2)
+            if (pair.size == 2 && pair[0].trim().equals(part, ignoreCase = true)) pair[1].trim() else null
+        }
 
     companion object {
         const val SECTION_REPOS = "repos"
         const val SECTION_REDIRECT = "redirect"
         const val SECTION_BLACKLIST = "blacklist"
+        const val SECTION_EXTEND = "extend"
 
         private fun normalize(name: String) = name.trim().lowercase()
 
@@ -93,3 +124,6 @@ class ImportConfig private constructor(private val sections: Map<String, List<St
         fun parse(file: Path): ImportConfig = parse(file.readLines())
     }
 }
+
+/** A parsed `[repos]` entry: a logical [name], its git [url], and an optional branch/tag/sha [ref]. */
+data class RepoSpec(val name: String, val url: String, val ref: String?)

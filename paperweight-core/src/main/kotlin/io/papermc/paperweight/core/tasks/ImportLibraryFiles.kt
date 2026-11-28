@@ -164,12 +164,40 @@ abstract class ImportLibraryFiles : BaseTask() {
                     blacklistMatchers,
                 )
             }
+
+            // Apply class/field name redirection to the imported sources only. Scoped to imports (and
+            // other newly added classes) so existing upstream/Paper/Lophine patch text stays stable.
+            val redirectRules = buildRedirectRules(readRedirect())
+            if (!redirectRules.isEmpty) {
+                rewriteImportedSources(outputDir.path, redirectRules)
+            }
         }
     }
 
     private fun readBlacklist(): List<String> {
         val file = importConfig.pathOrNull ?: return emptyList()
         return ImportConfig.parse(file).blacklist
+    }
+
+    private fun readRedirect(): List<String> {
+        val file = importConfig.pathOrNull ?: return emptyList()
+        return ImportConfig.parse(file).redirect
+    }
+
+    private fun rewriteImportedSources(dir: Path, rules: RedirectRules) {
+        if (!dir.isDirectory()) return
+        var changed = 0
+        dir.walk().filter { it.isRegularFile() && it.name.endsWith(".java") }.forEach { source ->
+            val original = source.readText()
+            val rewritten = applyRedirect(original, rules)
+            if (rewritten != original) {
+                source.writeText(rewritten)
+                changed++
+            }
+        }
+        if (changed > 0) {
+            logger.lifecycle("Redirected class/field references in $changed imported source(s)")
+        }
     }
 
     private fun importLibraryFiles(
@@ -297,4 +325,53 @@ internal fun isImportBlacklisted(importFilePath: String, matchers: List<PathMatc
     }
     val path = FileSystems.getDefault().getPath(importFilePath)
     return matchers.any { it.matches(path) }
+}
+
+/**
+ * Parsed `[redirect]` rules. `classNames` maps a fully-qualified name (e.g.
+ * "com.mojang.old.Name") to its replacement ("net.minecraft.newName"); `fieldNames` maps a field
+ * name to its replacement (entries of the form `Class#oldField newField` contribute the field pair).
+ */
+internal data class RedirectRules(
+    val classNames: List<Pair<String, String>>,
+    val fieldNames: List<Pair<String, String>>,
+) {
+    val isEmpty: Boolean get() = classNames.isEmpty() && fieldNames.isEmpty()
+}
+
+internal fun buildRedirectRules(entries: List<String>): RedirectRules {
+    val classes = mutableListOf<Pair<String, String>>()
+    val fields = mutableListOf<Pair<String, String>>()
+    for (entry in entries) {
+        val tokens = entry.trim().split(Regex("\\s+"))
+        when {
+            tokens.size == 3 && tokens[0] == "class" -> classes += tokens[1] to tokens[2]
+            tokens.size == 3 && tokens[0] == "var" -> {
+                val field = tokens[1].substringAfterLast('#', "")
+                if (field.isNotEmpty() && field != tokens[2]) fields += field to tokens[2]
+            }
+            tokens.size == 2 -> classes += tokens[0] to tokens[1]
+        }
+    }
+    return RedirectRules(classes, fields)
+}
+
+// Rewrites references at word boundaries. Handles the dotted FQN and the slash form used inside
+// resource-path string constants. Applied only to imported sources by the caller.
+internal fun applyRedirect(text: String, rules: RedirectRules): String {
+    if (rules.isEmpty) return text
+    var out = text
+    for ((from, to) in rules.classNames) {
+        if (from == to) continue
+        out = out.replace(Regex("(?<![\\w.$])${Regex.escape(from)}(?![\\w])"), to)
+        val slashFrom = Regex.escape(from.replace('.', '/'))
+        val slashTo = to.replace('.', '/')
+        out = out.replace(Regex("(?<![\\w/])$slashFrom(?![\\w])"), slashTo)
+    }
+    for ((from, to) in rules.fieldNames) {
+        if (from == to) continue
+        // Allow a preceding '.' so member accesses (obj.oldField) are rewritten.
+        out = out.replace(Regex("(?<![\\w$])${Regex.escape(from)}(?![\\w$])"), to)
+    }
+    return out
 }
