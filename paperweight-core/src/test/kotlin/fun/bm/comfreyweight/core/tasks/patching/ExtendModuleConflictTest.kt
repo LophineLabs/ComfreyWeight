@@ -10,10 +10,9 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.readText
-import kotlin.io.path.writeText
 import kotlin.test.BeforeTest
-import kotlin.test.assertFailsWith
 import kotlin.test.Test
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.gradle.kotlin.dsl.register
@@ -38,7 +37,8 @@ class ExtendModuleConflictTest : TaskTest() {
         testInput.resolve("patches/0001-Change-a.patch").copyTo(patches.resolve("0001-Change-a.patch"))
         testInput.resolve("patches/0003-Change-b.patch").copyTo(patches.resolve("0003-Change-b.patch"))
         // An extension patch whose context no longer exists -> git am fails (conflict).
-        patches.resolve("0004-[ExtendModule] Conflict.patch").writeText(EXTENSION_PATCH)
+        testInput.resolve("conflict/0004-[ExtendModule] Conflict.patch")
+            .copyTo(patches.resolve("0004-[ExtendModule] Conflict.patch"))
 
         val conflicts = tempDir.resolve("conflicts")
 
@@ -73,22 +73,5 @@ class ExtendModuleConflictTest : TaskTest() {
     companion object {
         private val testResource: Path = Path.of("src/test/resources/apply_patches/feature_patches")
         private val testInput: Path = testResource.resolve("input")
-
-        private const val EXTENSION_PATCH = """From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Ext Author <ext@example.com>
-Date: Sun, 20 Oct 2024 09:24:36 +0200
-Subject: [PATCH] [ExtendModule] Conflict
-
-diff --git a/Test.java b/Test.java
-index 1111111111111111111111111111111111111111..2222222222222222222222222222222222222222 100644
---- a/Test.java
-+++ b/Test.java
-@@ -1,5 +1,5 @@
- public class Test {
--    public String EXT_MARKER_removed() { return "nope"; }
-+    public String EXT_MARKER() { return "ext"; }
- }
-
-"""
     }
 }

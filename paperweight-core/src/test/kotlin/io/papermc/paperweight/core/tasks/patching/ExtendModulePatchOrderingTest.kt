@@ -1,16 +1,16 @@
 package io.papermc.paperweight.core.tasks.patching
 
+import io.papermc.paperweight.tasks.TaskTest
 import java.nio.file.Path
 import kotlin.io.path.createFile
 import kotlin.io.path.name
-import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.io.TempDir
 
-class ExtendModulePatchOrderingTest {
+class ExtendModulePatchOrderingTest : TaskTest() {
 
     @Test
     fun `detects the extend module marker with and without numeric prefix`() {
@@ -25,15 +25,13 @@ class ExtendModulePatchOrderingTest {
     }
 
     @Test
-    fun `detects the marker from the patch subject when the file name lacks it`(@TempDir dir: Path) {
+    fun `detects the marker from the patch subject when the file name lacks it`(@TempDir tempDir: Path) {
         // git format-patch strips the [ExtendModule] brackets from the file name, so only the
-        // subject carries the marker here.
-        val bySubject = dir.resolve("0004-Add-foo.patch")
-        bySubject.writeText("From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001\nSubject: [PATCH 1/1] [ExtendModule] Add foo\n\ndiff --git a/x b/x\n")
+        // subject carries the marker in these two fixtures.
+        val bySubject = setupFile(tempDir, testInput, "0004-Add-foo.patch")
         assertTrue(bySubject.isExtendModulePatch())
 
-        val normal = dir.resolve("0005-Normal.patch")
-        normal.writeText("From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001\nSubject: [PATCH 1/1] Normal change\n\ndiff --git a/x b/x\n")
+        val normal = setupFile(tempDir, testInput, "0005-Normal.patch")
         assertFalse(normal.isExtendModulePatch())
     }
 
@@ -57,5 +55,10 @@ class ExtendModulePatchOrderingTest {
             ),
             ordered,
         )
+    }
+
+    companion object {
+        private val testResource: Path = Path.of("src/test/resources/extend_module_patch_ordering")
+        private val testInput: Path = testResource.resolve("input")
     }
 }

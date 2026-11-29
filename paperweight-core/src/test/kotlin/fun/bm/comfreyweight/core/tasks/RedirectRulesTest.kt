@@ -2,11 +2,15 @@ package `fun`.bm.comfreyweight.core.tasks
 
 import io.papermc.paperweight.core.tasks.applyRedirect
 import io.papermc.paperweight.core.tasks.buildRedirectRules
+import java.nio.file.Path
+import kotlin.io.path.readText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class RedirectRulesTest {
+
+    private val testInput: Path = Path.of("src/test/resources/redirect_rules/input")
 
     @Test
     fun `parses class and var entries`() {
@@ -33,14 +37,7 @@ class RedirectRulesTest {
                 "var net.minecraft.newName#oldField newField",
             )
         )
-        val source = """
-            import com.mojang.old.Name;
-            class T {
-                Object o = other.oldField;
-                String p = "com/mojang/old/Name.json";
-                Object partial = com.mojang.old.NameExtra.X;
-            }
-        """.trimIndent()
+        val source = testInput.resolve("Sample.java").readText()
 
         val out = applyRedirect(source, rules)
 

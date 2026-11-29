@@ -5,7 +5,6 @@ import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.isRegularFile
-import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -19,12 +18,9 @@ class SeparateExtendPatchesTest : TaskTest() {
         val project = setupProject()
         val task = project.tasks.register("separateExtendPatches", SeparateExtendPatches::class).get()
 
-        val source = tempDir.resolve("features").createDirectories()
-        source.resolve("0001-Normal.patch").writeText("Subject: [PATCH] Normal change\n\ndiff --git a/x b/x\n")
-        source.resolve("0002-[ExtendModule] Foo.patch").writeText("Subject: [PATCH] [ExtendModule] Foo\n\ndiff --git a/x b/x\n")
-        // Only the subject carries the marker (file name was mangled by git format-patch).
-        source.resolve("0003-Add-bar.patch").writeText("Subject: [PATCH] [ExtendModule] Add bar\n\ndiff --git a/x b/x\n")
-
+        // 0002 carries the marker in its file name, 0003 only in its subject (git format-patch
+        // mangles the name), 0001 is a normal patch.
+        val source = setupDir(tempDir, testInput, "features")
         val extend = tempDir.resolve("extend")
         task.sourceDir.set(source.toFile())
         task.extendDir.set(extend.toFile())
@@ -45,8 +41,7 @@ class SeparateExtendPatchesTest : TaskTest() {
         val task = project.tasks.register("separateExtendPatches", SeparateExtendPatches::class).get()
 
         val source = tempDir.resolve("features").createDirectories()
-        val extend = tempDir.resolve("extend").createDirectories()
-        extend.resolve("[ExtendModule] Stale.patch").writeText("Subject: [PATCH] [ExtendModule] Stale\n\n")
+        val extend = setupDir(tempDir, testInput, "extend")
 
         task.sourceDir.set(source.toFile())
         task.extendDir.set(extend.toFile())
@@ -55,5 +50,10 @@ class SeparateExtendPatchesTest : TaskTest() {
         task.run()
 
         assertFalse(extend.resolve("[ExtendModule] Stale.patch").exists())
+    }
+
+    companion object {
+        private val testResource: Path = Path.of("src/test/resources/separate_extend_patches")
+        private val testInput: Path = testResource.resolve("input")
     }
 }

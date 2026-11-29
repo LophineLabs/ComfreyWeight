@@ -1,0 +1,15 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: A <a@example.com>
+Date: Sun, 20 Oct 2024 09:24:36 +0200
+Subject: [PATCH] [ExtendModule] part=core Add bar
+
+diff --git a/foo/Bar.java b/foo/Bar.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..1111111111111111111111111111111111111111
+--- /dev/null
++++ b/foo/Bar.java
+@@ -0,0 +1,3 @@
++package foo;
++
++public class Bar {
+
