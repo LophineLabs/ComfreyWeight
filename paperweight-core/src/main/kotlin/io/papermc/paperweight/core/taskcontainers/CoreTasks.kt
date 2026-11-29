@@ -25,8 +25,8 @@ package io.papermc.paperweight.core.taskcontainers
 import io.papermc.paperweight.PaperweightException
 import io.papermc.paperweight.core.extension.ForkConfig
 import io.papermc.paperweight.core.tasks.ExtractMinecraftSources
-import io.papermc.paperweight.core.tasks.GenerateRedirectDraft
-import io.papermc.paperweight.core.tasks.ImportExtendRepos
+import `fun`.bm.comfreyweight.core.tasks.GenerateRedirectDraft
+import `fun`.bm.comfreyweight.core.tasks.ImportExtendRepos
 import io.papermc.paperweight.core.tasks.ImportLibraryFiles
 import io.papermc.paperweight.core.tasks.IndexLibraryFiles
 import io.papermc.paperweight.core.tasks.SetupMinecraftSources

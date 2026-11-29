@@ -30,7 +30,7 @@ import io.papermc.paperweight.core.tasks.patching.ApplyFilePatches
 import io.papermc.paperweight.core.tasks.patching.ApplyFilePatchesFuzzy
 import io.papermc.paperweight.core.tasks.patching.FixupFilePatches
 import io.papermc.paperweight.core.tasks.patching.RebuildFilePatches
-import io.papermc.paperweight.core.tasks.patching.FixupExtendPatches
+import `fun`.bm.comfreyweight.core.tasks.patching.FixupExtendPatches
 import io.papermc.paperweight.core.tasks.patching.SeparateExtendPatches
 import `fun`.bm.comfreyweight.core.tasks.patching.FeaturePatchContinueTask
 import io.papermc.paperweight.tasks.*

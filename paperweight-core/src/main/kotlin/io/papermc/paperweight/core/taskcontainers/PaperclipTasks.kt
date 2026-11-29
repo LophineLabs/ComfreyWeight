@@ -23,7 +23,7 @@
 package io.papermc.paperweight.core.taskcontainers
 
 import com.google.gson.JsonObject
-import io.papermc.paperweight.core.tasks.patching.ScanExtendPartsManifest
+import `fun`.bm.comfreyweight.core.tasks.patching.ScanExtendPartsManifest
 import io.papermc.paperweight.core.util.coreExt
 import io.papermc.paperweight.tasks.*
 import io.papermc.paperweight.util.*

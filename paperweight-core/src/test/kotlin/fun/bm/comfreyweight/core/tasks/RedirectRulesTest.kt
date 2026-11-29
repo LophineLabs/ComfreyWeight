@@ -1,5 +1,7 @@
-package io.papermc.paperweight.core.tasks
+package `fun`.bm.comfreyweight.core.tasks
 
+import io.papermc.paperweight.core.tasks.applyRedirect
+import io.papermc.paperweight.core.tasks.buildRedirectRules
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

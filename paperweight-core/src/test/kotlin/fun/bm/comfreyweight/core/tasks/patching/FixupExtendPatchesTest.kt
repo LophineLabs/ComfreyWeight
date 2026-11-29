@@ -1,6 +1,7 @@
-package io.papermc.paperweight.core.tasks.patching
+package `fun`.bm.comfreyweight.core.tasks.patching
 
 import io.papermc.paperweight.PaperweightException
+import io.papermc.paperweight.core.tasks.patching.ApplyFeaturePatches
 import io.papermc.paperweight.tasks.TaskTest
 import io.papermc.paperweight.util.Git
 import java.nio.file.Path

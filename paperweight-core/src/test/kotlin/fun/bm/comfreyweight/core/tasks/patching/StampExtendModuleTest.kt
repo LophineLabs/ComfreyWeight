@@ -1,4 +1,4 @@
-package io.papermc.paperweight.core.tasks.patching
+package `fun`.bm.comfreyweight.core.tasks.patching
 
 import io.papermc.paperweight.tasks.TaskTest
 import java.nio.file.Path
