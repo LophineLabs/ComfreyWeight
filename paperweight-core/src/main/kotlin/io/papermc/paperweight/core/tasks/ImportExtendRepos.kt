@@ -75,6 +75,7 @@ abstract class ImportExtendRepos : BaseTask() {
     @TaskAction
     fun run() {
         Git.checkForGit()
+        reposDir.path.createDirectories()
         val file = importConfig.pathOrNull ?: run {
             logger.lifecycle("No comfreyweight.conf; skipping import repos")
             return

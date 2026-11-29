@@ -25,6 +25,8 @@ package io.papermc.paperweight.core.taskcontainers
 import io.papermc.paperweight.PaperweightException
 import io.papermc.paperweight.core.extension.ForkConfig
 import io.papermc.paperweight.core.tasks.ExtractMinecraftSources
+import io.papermc.paperweight.core.tasks.GenerateRedirectDraft
+import io.papermc.paperweight.core.tasks.ImportExtendRepos
 import io.papermc.paperweight.core.tasks.ImportLibraryFiles
 import io.papermc.paperweight.core.tasks.IndexLibraryFiles
 import io.papermc.paperweight.core.tasks.SetupMinecraftSources
@@ -95,6 +97,22 @@ class CoreTasks(
         libraryFileIndex.set(indexLibraryFiles.flatMap { it.outputFile })
         libraries.from(indexLibraryFiles.map { it.libraries })
         importConfig.set(project.coreExt.paper.importConfig.fileExists())
+    }
+
+    // Import-model entry point: clone [repos], apply [redirect], stamp @ExtendModule. The resulting
+    // tree is added as an extend source set by the fork build (excluded from the version-1 compile).
+    val importExtendRepos = tasks.register<ImportExtendRepos>("importExtendRepos") {
+        group = GENERAL_TASK_GROUP
+        description = "Clones [repos] extension repositories, applies [redirect] and stamps @ExtendModule"
+        importConfig.set(project.coreExt.activeFork.flatMap { it.importConfig }.orElse(project.coreExt.paper.importConfig))
+    }
+
+    // Produce a reviewable [redirect] draft by matching the imported tree against the Minecraft sources.
+    val generateRedirectDraft = tasks.register<GenerateRedirectDraft>("generateRedirectDraft") {
+        group = GENERAL_TASK_GROUP
+        description = "Generates a reviewable [redirect] draft by matching imported tree simple names against the target Minecraft sources"
+        importedSourcesDir.set(importExtendRepos.flatMap { it.reposDir })
+        targetSourcesDir.set(project.layout.projectDirectory.dir("src/minecraft/java"))
     }
 
     private fun SetupMinecraftSources.configureSetupMacheSources() {
