@@ -66,6 +66,14 @@ abstract class CreatePaperclipJar : JavaLauncherZippedTask() {
     @get:org.gradle.api.tasks.Optional
     abstract val extendPartsManifest: RegularFileProperty
 
+    // Optional JSON mapping of a bundler entry key (version id or library id/path) to its owning
+    // MODULE. The clip physically removes a module by skipping the base->full patch tagged with it
+    // via -Dmorninggloryclip.disableModule=<module>.
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    @get:org.gradle.api.tasks.Optional
+    abstract val moduleManifest: RegularFileProperty
+
     @get:Input
     abstract val mcVersion: Property<String>
 
@@ -139,6 +147,23 @@ abstract class CreatePaperclipJar : JavaLauncherZippedTask() {
         return gson.fromJson<Map<String, String>>(manifest)
     }
 
+    private fun loadModuleManifest(): Map<String, String> {
+        val manifest = moduleManifest.pathOrNull ?: return emptyMap()
+        return gson.fromJson<Map<String, String>>(manifest)
+    }
+
+    // Resolves the owning MODULE for a staged bundler entry: moduleManifest by exact id, then by a
+    // path containing the manifest key, then the source-based parts mapping as a fallback.
+    private fun resolveModule(moduleManifest: Map<String, String>, id: String?, path: String?, partsMapping: Map<String, String>): String {
+        if (id != null) moduleManifest[id]?.let { return it }
+        if (path != null) {
+            moduleManifest.entries.firstOrNull { (k, _) -> k.isNotEmpty() && path.contains(k) }?.let { return it.value }
+            partsMapping[path]?.let { return it }
+            partsMapping.entries.firstOrNull { (k, _) -> k.isNotEmpty() && path.contains(k) }?.let { return it.value }
+        }
+        return ""
+    }
+
     private fun createStagedPatches(
         rootDir: Path,
         originalBundlerRoot: Path,
@@ -160,6 +185,7 @@ abstract class CreatePaperclipJar : JavaLauncherZippedTask() {
         val originalLibraries = FileEntry.parse(originalBundlerRoot.resolve(FileEntry.LIBRARIES_LIST), ModuleId::parse)
         val baseLibraries = FileEntry.parse(baseBundlerRoot.resolve(FileEntry.LIBRARIES_LIST), ModuleId::parse)
         val fullLibraries = FileEntry.parse(fullBundlerRoot.resolve(FileEntry.LIBRARIES_LIST), ModuleId::parse)
+        val moduleManifestMap = loadModuleManifest()
 
         // Copy all files from the full bundler as the base for patch output
         fullBundlerRoot.copyRecursivelyTo(rootDir)
@@ -203,17 +229,15 @@ abstract class CreatePaperclipJar : JavaLauncherZippedTask() {
         for (fullVersion in fullVersions) {
             val baseVersion = baseVersions.firstOrNull { it.id == fullVersion.id } ?: continue
             if (fullVersion.hash == baseVersion.hash) continue
-            val part = partsMapping[fullVersion.path] ?: partsMapping.entries
-                .firstOrNull { (k, _) -> fullVersion.path.contains(k) }?.value ?: ""
-            partJobs += partQueue.submitPatchJob(rootDir, baseBundlerRoot, fullBundlerRoot, baseVersion, fullVersion, EntryLocation.VERSION, part)
+            val module = resolveModule(moduleManifestMap, fullVersion.id, fullVersion.path, partsMapping)
+            partJobs += partQueue.submitPatchJob(rootDir, baseBundlerRoot, fullBundlerRoot, baseVersion, fullVersion, EntryLocation.VERSION, module)
         }
 
         for (fullLibrary in fullLibraries) {
             val baseLibrary = baseLibraries.firstOrNull { it.id == fullLibrary.id } ?: continue
             if (fullLibrary.hash == baseLibrary.hash) continue
-            val part = partsMapping[fullLibrary.path] ?: partsMapping.entries
-                .firstOrNull { (k, _) -> fullLibrary.path.contains(k) }?.value ?: ""
-            partJobs += partQueue.submitPatchJob(rootDir, baseBundlerRoot, fullBundlerRoot, baseLibrary, fullLibrary, EntryLocation.LIBRARY, part)
+            val module = resolveModule(moduleManifestMap, fullLibrary.id.toString(), fullLibrary.path, partsMapping)
+            partJobs += partQueue.submitPatchJob(rootDir, baseBundlerRoot, fullBundlerRoot, baseLibrary, fullLibrary, EntryLocation.LIBRARY, module)
         }
 
         partQueue.await()

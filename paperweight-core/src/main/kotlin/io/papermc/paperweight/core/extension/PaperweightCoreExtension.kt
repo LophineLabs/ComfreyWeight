@@ -46,6 +46,10 @@ abstract class PaperweightCoreExtension @Inject constructor(objects: ObjectFacto
     // built with staged base->part patches so individual parts can be disabled at runtime.
     val baseServerJar: RegularFileProperty = objects.fileProperty()
 
+    // Optional JSON (bundler entry id/path -> module) used to tag staged base->full patches so the
+    // clip can physically remove a module via -Dmorninggloryclip.disableModule=<module>.
+    val moduleManifest: RegularFileProperty = objects.fileProperty()
+
     val gitFilePatches: Property<Boolean> = objects.property<Boolean>().convention(false)
     val filterPatches: Property<Boolean> = objects.property<Boolean>().convention(true)
 

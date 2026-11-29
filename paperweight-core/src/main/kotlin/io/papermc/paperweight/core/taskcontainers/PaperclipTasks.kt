@@ -180,6 +180,11 @@ class PaperclipTasks(
         extendPartsManifest.set(scanExtendParts.flatMap { it.outputManifest })
         dependsOn(scanExtendParts)
 
+        // Module tagging for -Dmorninggloryclip.disableModule (optional; set paperweight.moduleManifest).
+        if (project.coreExt.moduleManifest.isPresent) {
+            moduleManifest.set(project.coreExt.moduleManifest)
+        }
+
         op.execute(this)
     }
 
