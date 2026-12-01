@@ -110,10 +110,11 @@ class ImportConfig private constructor(
             val module = sub.keyInSection(SECTION_REPO, "module") ?: name
             val part = sub.keyInSection(SECTION_REPO, "part") ?: name
             val path = sub.keyInSection(SECTION_REPO, "path") ?: name
-            out += RepoSpec(name, url, ref, module, part, path, sub.redirect, sub.blacklist)
+            val sources = sub.section(SECTION_SOURCES).ifEmpty { listOf("src/main/java") }
+            out += RepoSpec(name, url, ref, module, part, path, sources, sub.redirect, sub.blacklist)
         }
         if (out.isNotEmpty()) return out
-        return parsedRepos().map { it.copy(module = moduleFor(it.name) ?: it.name, part = it.name, path = it.name, redirect = redirect, blacklist = blacklist) }
+        return parsedRepos().map { it.copy(module = moduleFor(it.name) ?: it.name, part = it.name, path = it.name, sources = listOf("src/main/java"), redirect = redirect, blacklist = blacklist) }
     }
 
     private fun resolvePath(rel: String): Path? {
@@ -131,6 +132,7 @@ class ImportConfig private constructor(
         const val SECTION_BLACKLIST = "blacklist"
         const val SECTION_EXTEND = "extend"
         const val SECTION_SETTINGS = "settings"
+        const val SECTION_SOURCES = "sources"
 
         private fun normalize(name: String) = name.trim().lowercase()
 
@@ -168,6 +170,8 @@ data class RepoSpec(
     val part: String = name,
     /** Repository subdirectory (relative to the top-level [settings] importDir) where this repo is cloned; default the repo name. */
     val path: String = name,
+    /** Source roots (relative to the repo) whose code is imported and merged into the target; multiple merge together. */
+    val sources: List<String> = listOf("src/main/java"),
     val redirect: List<String> = emptyList(),
     val blacklist: List<String> = emptyList(),
 )
