@@ -120,12 +120,10 @@ abstract class ImportExtendRepos : BaseTask() {
                     copied++
                 }
             }
-            // Make the tracked target a git repo with the merged pristine code as its base commit.
+            // Start a git repo for the tracked target.
             Git(target)("init", "--quiet").executeSilently(silenceErr = true)
             Git(target)("config", "user.email", "comfreyweight@localhost").runSilently(silenceErr = true)
             Git(target)("config", "user.name", "ComfreyWeight").runSilently(silenceErr = true)
-            Git(target)("add", "-A").executeSilently(silenceErr = true)
-            Git(target)("commit", "-m", "Import " + repo.name + "@" + ref + " (merged sources)", "--no-verify").runSilently(silenceErr = true)
 
             val rules = buildRedirectRules(repo.redirect)
             val blacklistMatchers = repo.blacklist.mapNotNull { glob ->
@@ -152,6 +150,10 @@ abstract class ImportExtendRepos : BaseTask() {
                     if (stampExtendModuleAnnotation(source, repo.module, repo.part, annotationImport.get())) stamped++
                 }
             }
+            // Commit the PROCESSED base: redirect + blacklist + @ExtendModule are part of the tracked source,
+            // so they are not an uncommitted diff that would leak into generated carpet patches.
+            Git(target)("add", "-A").executeSilently(silenceErr = true)
+            Git(target)("commit", "-m", "Import " + repo.name + "@" + ref + " (merged sources + redirect + @ExtendModule)", "--no-verify").runSilently(silenceErr = true)
             logger.lifecycle("Imported [imports] " + repo.name + "@" + ref + " -> " + projectRoot.relativize(target) +
                 " (module=" + repo.module + ", part=" + repo.part + ", sources=" + repo.sources.joinToString("+") + "): " +
                 copied + " files, " + rewritten + " redirected, " + stamped + " stamped, " + blacklisted + " blacklisted")
