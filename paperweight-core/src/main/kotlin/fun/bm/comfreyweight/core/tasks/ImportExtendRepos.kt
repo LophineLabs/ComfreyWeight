@@ -51,11 +51,16 @@ abstract class ImportExtendRepos : BaseTask() {
 
     @get:Input
     abstract val annotationImport: Property<String>
+    /** Optional comma-separated repo names to refresh; empty = refresh all configured [imports]. */
+    @get:Input
+    @get:Optional
+    abstract val repoFilter: Property<String>
 
     override fun init() {
         super.init()
         reposDir.convention(layout.projectDirectory.dir("carpet"))
         annotationImport.convention("fun.bm.morninggloryclip.annotation.ExtendModule")
+        repoFilter.convention("")
     }
 
     @TaskAction
@@ -76,7 +81,13 @@ abstract class ImportExtendRepos : BaseTask() {
         reposDir.set(importBase.toFile())
         importBase.createDirectories()
 
-        for (repo in repos) {
+        val wanted = repoFilter.get().orEmpty().split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        val selected = if (wanted.isEmpty()) repos else repos.filter { it.name.lowercase() in wanted }
+        if (wanted.isNotEmpty() && selected.isEmpty()) {
+            logger.lifecycle("importRepo=" + repoFilter.get() + " matched none of " + repos.joinToString { it.name })
+            return
+        }
+        for (repo in selected) {
             val ref = repo.ref
             if (ref == null) {
                 logger.warn("Skipping ${repo.name}: no ref configured")

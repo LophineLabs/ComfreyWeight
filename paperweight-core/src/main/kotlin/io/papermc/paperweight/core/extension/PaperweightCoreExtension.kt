@@ -23,6 +23,7 @@
 package io.papermc.paperweight.core.extension
 
 import io.papermc.paperweight.util.constants.*
+import `fun`.bm.comfreyweight.core.tasks.ImportExtendRepos
 import javax.inject.Inject
 import org.gradle.api.Action
 import org.gradle.api.NamedDomainObjectContainer
@@ -33,7 +34,7 @@ import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.kotlin.dsl.*
 
-abstract class PaperweightCoreExtension @Inject constructor(objects: ObjectFactory, project: Project) {
+abstract class PaperweightCoreExtension @Inject constructor(objects: ObjectFactory, private val project: Project) {
     val minecraftVersion: Property<String> = objects.property()
     val minecraftManifestUrl: Property<String> = objects.property<String>().convention(MC_MANIFEST_URL)
 
@@ -62,6 +63,20 @@ abstract class PaperweightCoreExtension @Inject constructor(objects: ObjectFacto
     @Suppress("unused")
     fun paper(action: Action<in PaperExtension>) {
         action.execute(paper)
+    }
+
+    /**
+     * Register a task that refreshes ONLY the named imported extension repository
+     * (as declared in comfreyweight.conf `[imports]`), instead of re-importing every repo.
+     */
+    fun importRepo(name: String) {
+        val taskName = "importRepo" + name.replaceFirstChar { it.uppercase() }
+        project.tasks.register<ImportExtendRepos>(taskName) {
+            group = "comfreyweight"
+            description = "Refresh imported extension repository '" + name + "' only"
+            importConfig.set(activeFork.flatMap { it.importConfig }.orElse(paper.importConfig))
+            repoFilter.set(name)
+        }
     }
 
     val forks: NamedDomainObjectContainer<ForkConfig> = objects.domainObjectContainer(ForkConfig::class) {
