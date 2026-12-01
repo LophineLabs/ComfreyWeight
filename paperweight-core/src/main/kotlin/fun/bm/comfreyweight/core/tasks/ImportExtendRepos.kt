@@ -16,9 +16,9 @@ import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
 import org.gradle.work.DisableCachingByDefault
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.Optional
-import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
@@ -39,7 +39,8 @@ abstract class ImportExtendRepos : BaseTask() {
     @get:Optional
     abstract val importConfig: RegularFileProperty
 
-    @get:OutputDirectory
+    /** Base directory (tracked working tree, e.g. <project>/carpet) holding the imported git repos. */
+    @get:Internal
     abstract val reposDir: DirectoryProperty
 
     @get:Input
@@ -47,14 +48,13 @@ abstract class ImportExtendRepos : BaseTask() {
 
     override fun init() {
         super.init()
-        reposDir.set(layout.cache.resolve(paperTaskOutput()))
+        reposDir.convention(layout.projectDirectory.dir("carpet"))
         annotationImport.convention("fun.bm.morninggloryclip.annotation.ExtendModule")
     }
 
     @TaskAction
     fun run() {
         Git.checkForGit()
-        reposDir.path.createDirectories()
         val file = importConfig.pathOrNull ?: run {
             logger.lifecycle("No comfreyweight.conf; skipping import repos")
             return
@@ -65,9 +65,10 @@ abstract class ImportExtendRepos : BaseTask() {
             logger.lifecycle("No [imports]/[repos] configured; nothing to import")
             return
         }
-        val outRoot = reposDir.path
-        outRoot.deleteRecursive()
-        outRoot.createDirectories()
+        val projectRoot = layout.projectDirectory.asFile.toPath()
+        val importBase = projectRoot.resolve(cfg.importDir.trimStart('/'))
+        reposDir.set(importBase.toFile())
+        importBase.createDirectories()
 
         for (repo in repos) {
             val ref = repo.ref
@@ -75,12 +76,21 @@ abstract class ImportExtendRepos : BaseTask() {
                 logger.warn("Skipping ${repo.name}: no ref configured")
                 continue
             }
-            val dir = outRoot.resolve(repo.name).createDirectories()
-            Git(dir)("init", "--quiet").executeSilently(silenceErr = true)
+            val dir = importBase.resolve(repo.path).createDirectories()
+            val hadRepo = dir.resolve(".git").exists()
+            if (!hadRepo) {
+                Git(dir)("init", "--quiet").executeSilently(silenceErr = true)
+            }
             Git(dir)("remote", "remove", "origin").runSilently(silenceErr = true)
             Git(dir)("remote", "add", "origin", repo.url).executeSilently(silenceErr = true)
             Git(dir)("fetch", "--depth", "1", "origin", ref).executeSilently(silenceErr = true)
-            Git(dir)("checkout", "-f", "FETCH_HEAD").executeSilently(silenceErr = true)
+            if (hadRepo) {
+                // Restore pristine tracked files so redirect/blacklist/stamp are deterministic and idempotent.
+                Git(dir)("reset", "--hard", "FETCH_HEAD").executeSilently(silenceErr = true)
+                Git(dir)("clean", "-fdx").executeSilently(silenceErr = true)
+            } else {
+                Git(dir)("checkout", "-f", "FETCH_HEAD").executeSilently(silenceErr = true)
+            }
 
             val rules = buildRedirectRules(repo.redirect)
             val blacklistMatchers = repo.blacklist.mapNotNull { glob ->

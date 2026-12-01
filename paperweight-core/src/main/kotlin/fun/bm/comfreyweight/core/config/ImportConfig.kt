@@ -55,6 +55,9 @@ class ImportConfig private constructor(
     /** Raw `[extend]` entries mapping a slice/part to its owning module (this scope). */
     val extend: List<String> get() = section(SECTION_EXTEND)
 
+    /** Top-level base directory (relative to the project) that imported repos are cloned under; default "carpet". */
+    val importDir: String get() = keyInSection(SECTION_SETTINGS, "importDir") ?: "carpet"
+
     /** Module that owns the given slice/part, resolved from `[extend]`; null when unmapped. */
     fun moduleFor(part: String): String? =
         extend.firstNotNullOfOrNull { line ->
@@ -106,10 +109,11 @@ class ImportConfig private constructor(
             val ref = sub.keyInSection(SECTION_REPO, "ref")
             val module = sub.keyInSection(SECTION_REPO, "module") ?: name
             val part = sub.keyInSection(SECTION_REPO, "part") ?: name
-            out += RepoSpec(name, url, ref, module, part, sub.redirect, sub.blacklist)
+            val path = sub.keyInSection(SECTION_REPO, "path") ?: name
+            out += RepoSpec(name, url, ref, module, part, path, sub.redirect, sub.blacklist)
         }
         if (out.isNotEmpty()) return out
-        return parsedRepos().map { it.copy(module = moduleFor(it.name) ?: it.name, part = it.name, redirect = redirect, blacklist = blacklist) }
+        return parsedRepos().map { it.copy(module = moduleFor(it.name) ?: it.name, part = it.name, path = it.name, redirect = redirect, blacklist = blacklist) }
     }
 
     private fun resolvePath(rel: String): Path? {
@@ -126,6 +130,7 @@ class ImportConfig private constructor(
         const val SECTION_REDIRECT = "redirect"
         const val SECTION_BLACKLIST = "blacklist"
         const val SECTION_EXTEND = "extend"
+        const val SECTION_SETTINGS = "settings"
 
         private fun normalize(name: String) = name.trim().lowercase()
 
@@ -161,6 +166,8 @@ data class RepoSpec(
     val ref: String?,
     val module: String = name,
     val part: String = name,
+    /** Repository subdirectory (relative to the top-level [settings] importDir) where this repo is cloned; default the repo name. */
+    val path: String = name,
     val redirect: List<String> = emptyList(),
     val blacklist: List<String> = emptyList(),
 )
