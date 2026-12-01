@@ -7,6 +7,9 @@ import `fun`.bm.comfreyweight.core.config.ImportConfig
 import `fun`.bm.comfreyweight.core.tasks.patching.stampExtendModuleAnnotation
 import io.papermc.paperweight.core.tasks.applyRedirect
 import io.papermc.paperweight.core.tasks.buildRedirectRules
+import java.nio.file.FileSystems
+import java.nio.file.Path
+import java.nio.file.PathMatcher
 import kotlin.io.path.*
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
@@ -67,6 +70,14 @@ abstract class ImportExtendRepos : BaseTask() {
             return
         }
         val rules = buildRedirectRules(cfg.redirect)
+        val blacklistMatchers = cfg.blacklist.mapNotNull { glob ->
+            try {
+                FileSystems.getDefault().getPathMatcher("glob:" + glob)
+            } catch (e: Throwable) {
+                logger.warn("Invalid [blacklist] glob '" + glob + "': " + e.message)
+                null
+            }
+        }
         val outRoot = reposDir.path
         outRoot.deleteRecursive()
         outRoot.createDirectories()
@@ -87,15 +98,45 @@ abstract class ImportExtendRepos : BaseTask() {
             val module = cfg.moduleFor(repo.name) ?: repo.name
             var rewritten = 0
             var stamped = 0
-            dir.walk().filter { it.isRegularFile() && it.name.endsWith(".java") }.forEach { source ->
-                if (!rules.isEmpty) {
-                    val original = source.readText()
-                    val redirected = applyRedirect(original, rules)
-                    if (redirected != original) { source.writeText(redirected); rewritten++ }
+            var blacklisted = 0
+            dir.walk().filter { it.isRegularFile() && it.name.endsWith(".java") }.toList().forEach { source ->
+                if (blacklistMatchers.isNotEmpty() && isBlacklisted(source, dir, blacklistMatchers)) {
+                    source.deleteIfExists()
+                    blacklisted++
+                } else {
+                    if (!rules.isEmpty) {
+                        val original = source.readText()
+                        val redirected = applyRedirect(original, rules)
+                        if (redirected != original) { source.writeText(redirected); rewritten++ }
+                    }
+                    if (stampExtendModuleAnnotation(source, module, repo.name, annotationImport.get())) stamped++
                 }
-                if (stampExtendModuleAnnotation(source, module, repo.name, annotationImport.get())) stamped++
             }
-            logger.lifecycle("Imported [repos] ${repo.name}@${ref}: $rewritten redirected, $stamped stamped")
+            logger.lifecycle("Imported [repos] ${repo.name}@${ref}: $rewritten redirected, $stamped stamped, $blacklisted blacklisted")
         }
     }
+}
+
+private val IMPORT_SOURCE_ROOTS = listOf("/src/main/java/", "/src/client/java/", "/src/common/java/")
+
+/** True when [file] matches a [blacklist] glob, tested against its package-relative and repo-relative paths. */
+private fun isBlacklisted(file: Path, repoRoot: Path, matchers: List<PathMatcher>): Boolean {
+    for (candidate in blacklistCandidatePaths(file, repoRoot)) {
+        if (matchers.any { it.matches(candidate) }) return true
+    }
+    return false
+}
+
+private fun blacklistCandidatePaths(file: Path, repoRoot: Path): List<Path> {
+    val normalized = file.toAbsolutePath().toString().replace(java.io.File.separatorChar, '/')
+    val result = ArrayList<Path>(IMPORT_SOURCE_ROOTS.size + 1)
+    for (marker in IMPORT_SOURCE_ROOTS) {
+        val idx = normalized.indexOf(marker)
+        if (idx >= 0) {
+            val tail = normalized.substring(idx + marker.length).trimStart('/')
+            if (tail.isNotEmpty()) result.add(java.nio.file.Paths.get(tail))
+        }
+    }
+    result.add(repoRoot.toAbsolutePath().normalize().relativize(file.toAbsolutePath().normalize()))
+    return result
 }
