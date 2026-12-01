@@ -40,4 +40,40 @@ class ImportConfigTest {
         assertEquals(listOf("com.example.*"), cfg.blacklist)
         assertEquals(0, cfg.parsedRepos().size)
     }
+
+    @Test
+    fun `imports resolves per-repo config files in declaration order`() {
+        val dir = java.nio.file.Files.createTempDirectory("cw-imports")
+        val sub = dir.resolve("comfreyweight")
+        java.nio.file.Files.createDirectories(sub)
+        java.nio.file.Files.writeString(sub.resolve("carpet.conf"), buildString {
+            appendLine("[repo]")
+            appendLine("url = https://example.com/carpet.git")
+            appendLine("ref = abc123")
+            appendLine("module = carpet")
+            appendLine("part = fabric-carpet")
+            appendLine("[blacklist]")
+            appendLine("carpet/mixins")
+        })
+        java.nio.file.Files.writeString(sub.resolve("scarpet.conf"), buildString {
+            appendLine("[repo]")
+            appendLine("url = https://example.com/scarpet.git")
+            appendLine("ref = def456")
+            appendLine("module = carpet")
+        })
+        val main = dir.resolve("comfreyweight.conf")
+        java.nio.file.Files.writeString(main, buildString {
+            appendLine("[imports]")
+            appendLine("carpet = comfreyweight/carpet.conf")
+            appendLine("scarpet = comfreyweight/scarpet.conf")
+        })
+        val repos = ImportConfig.parse(main).resolvedRepos()
+        assertEquals(2, repos.size)
+        assertEquals("abc123", repos[0].ref)
+        assertEquals("fabric-carpet", repos[0].part)
+        assertEquals(listOf("carpet/mixins"), repos[0].blacklist)
+        assertEquals("def456", repos[1].ref)
+        assertEquals("carpet", repos[1].module)
+        assertEquals("scarpet", repos[1].part) // part falls back to the repo name
+    }
 }

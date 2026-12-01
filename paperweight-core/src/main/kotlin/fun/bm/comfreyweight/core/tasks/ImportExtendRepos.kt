@@ -24,16 +24,12 @@ import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 
 /**
- * Imports the configured extension repositories into a single, ready-to-add source tree:
- * clones each `[repos]` entry at its ref, applies `[redirect]` class/field renaming, then stamps
- * every newly added class with `@ExtendModule(module = ..., part = <repo>)`.
+ * Imports each configured extension repository into a ready-to-add source tree, in `[imports]` order:
+ * clone at its ref, apply that repo's own `[redirect]`, drop that repo's `[blacklist]` files, then stamp
+ * every remaining class with `@ExtendModule(module = ..., part = ...)` from the repo config.
  *
- * This is the entry point for the "import carpet directly, big-mark + redirect, then author our
- * own adaptation patches" model: the cloned tree is added as an extend source set that is excluded
- * from the version-1 (base) compile and included in the full compile, so the clip can disable it
- * per part at runtime.
- *
- * Module for a repo is resolved from `[extend]` (`<repo> = <module>`), falling back to the repo name.
+ * Prefer the per-repo file layout (top-level `[imports]` -> `comfreyweight/<name>.conf`); a legacy
+ * single-file `[repos]` + global `[redirect]`/`[blacklist]`/`[extend]` still works via resolvedRepos().
  */
 @DisableCachingByDefault(because = "Clones git repositories and rewrites their sources")
 abstract class ImportExtendRepos : BaseTask() {
@@ -64,19 +60,10 @@ abstract class ImportExtendRepos : BaseTask() {
             return
         }
         val cfg = ImportConfig.parse(file)
-        val repos = cfg.parsedRepos()
+        val repos = cfg.resolvedRepos()
         if (repos.isEmpty()) {
-            logger.lifecycle("No [repos] configured; nothing to import")
+            logger.lifecycle("No [imports]/[repos] configured; nothing to import")
             return
-        }
-        val rules = buildRedirectRules(cfg.redirect)
-        val blacklistMatchers = cfg.blacklist.mapNotNull { glob ->
-            try {
-                FileSystems.getDefault().getPathMatcher("glob:" + glob)
-            } catch (e: Throwable) {
-                logger.warn("Invalid [blacklist] glob '" + glob + "': " + e.message)
-                null
-            }
         }
         val outRoot = reposDir.path
         outRoot.deleteRecursive()
@@ -85,7 +72,7 @@ abstract class ImportExtendRepos : BaseTask() {
         for (repo in repos) {
             val ref = repo.ref
             if (ref == null) {
-                logger.warn("Skipping [repos] ${repo.name}: no @ref specified")
+                logger.warn("Skipping ${repo.name}: no ref configured")
                 continue
             }
             val dir = outRoot.resolve(repo.name).createDirectories()
@@ -95,7 +82,15 @@ abstract class ImportExtendRepos : BaseTask() {
             Git(dir)("fetch", "--depth", "1", "origin", ref).executeSilently(silenceErr = true)
             Git(dir)("checkout", "-f", "FETCH_HEAD").executeSilently(silenceErr = true)
 
-            val module = cfg.moduleFor(repo.name) ?: repo.name
+            val rules = buildRedirectRules(repo.redirect)
+            val blacklistMatchers = repo.blacklist.mapNotNull { glob ->
+                try {
+                    FileSystems.getDefault().getPathMatcher("glob:" + glob)
+                } catch (e: Throwable) {
+                    logger.warn("Invalid [blacklist] glob '" + glob + "' for " + repo.name + ": " + e.message)
+                    null
+                }
+            }
             var rewritten = 0
             var stamped = 0
             var blacklisted = 0
@@ -109,17 +104,17 @@ abstract class ImportExtendRepos : BaseTask() {
                         val redirected = applyRedirect(original, rules)
                         if (redirected != original) { source.writeText(redirected); rewritten++ }
                     }
-                    if (stampExtendModuleAnnotation(source, module, repo.name, annotationImport.get())) stamped++
+                    if (stampExtendModuleAnnotation(source, repo.module, repo.part, annotationImport.get())) stamped++
                 }
             }
-            logger.lifecycle("Imported [repos] ${repo.name}@${ref}: $rewritten redirected, $stamped stamped, $blacklisted blacklisted")
+            logger.lifecycle("Imported [imports] " + repo.name + "@" + ref + " (module=" + repo.module + ", part=" + repo.part + "): " + rewritten + " redirected, " + stamped + " stamped, " + blacklisted + " blacklisted")
         }
     }
 }
 
 private val IMPORT_SOURCE_ROOTS = listOf("/src/main/java/", "/src/client/java/", "/src/common/java/")
 
-/** True when [file] matches a [blacklist] glob, tested against its package-relative and repo-relative paths. */
+/** True when [file] matches a blacklist glob, tested against its source-root-relative and repo-relative paths. */
 private fun isBlacklisted(file: Path, repoRoot: Path, matchers: List<PathMatcher>): Boolean {
     for (candidate in blacklistCandidatePaths(file, repoRoot)) {
         if (matchers.any { it.matches(candidate) }) return true

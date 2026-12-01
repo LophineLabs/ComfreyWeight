@@ -1,129 +1,166 @@
-/*
- * paperweight is a Gradle plugin for the PaperMC project.
- *
- * Copyright (c) 2023 Kyle Wood (DenWav)
- *                    Contributors
- *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation;
- * version 2.1 only, no later versions.
- *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
- *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, write to the Free Software
- * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301
- * USA
- */
-
 package `fun`.bm.comfreyweight.core.config
 
 import java.nio.file.Path
+import kotlin.io.path.exists
 import kotlin.io.path.readLines
 
 /**
- * Parsed view of the section-based ComfreyWeight configuration file (build-data/comfreyweight.conf).
+ * Parsed view of a ComfreyWeight configuration file. Supports two shapes:
  *
- * The file groups the data that used to live in the build script into sections:
- *
+ * 1. A top-level index that lists per-repo config files in apply order:
  * ```
- * # imported repositories / paths (used by the import pipeline)
- * [repos]
- * carpet = https://github.com/gnembon/fabric-carpet.git@master
+ * [imports]
+ * carpet = comfreyweight/carpet.conf
+ * tis    = comfreyweight/tis.conf
+ * ```
+ * 2. A per-repo config file (referenced above) holding its own coordinates and filters:
+ * ```
+ * [repo]
+ * url = https://github.com/gnembon/fabric-carpet.git
+ * ref = <commit-sha-or-tag>
+ * module = carpet
+ * part = carpet
  *
- * # automatic class and variable name redirection applied at init
  * [redirect]
- * class com.mojang.old.Name net.minecraft.newName
- * var net.minecraft.Foo#oldField newField
+ * class <from.fqcn> <to.fqcn>
  *
- * # files that must never be imported from library sources
  * [blacklist]
- * com.example.brush.*
- * net/minecraft/server/ConfigManager.java
+ * carpet/mixins (the fabric mixin package)
  * ```
  *
- * Blank lines and lines starting with `#` or `//` are ignored. Entries appearing before any
- * section header are dropped. Section names are matched case-insensitively.
+ * For backward compatibility, when a file has no `[imports]`, the legacy global `[repos]`
+ * (`name = url[@ref]`) plus this file's `[redirect]`/`[blacklist]`/`[extend]` are used as a single scope.
+ *
+ * Blank lines and lines starting with `#` or `//` are ignored; entries before any section header are
+ * dropped. Section names are matched case-insensitively.
  */
-class ImportConfig private constructor(private val sections: Map<String, List<String>>) {
-
+class ImportConfig private constructor(
+    private val sections: Map<String, List<String>>,
+    private val baseDir: Path? = null,
+) {
     fun section(name: String): List<String> = sections[normalize(name)] ?: emptyList()
 
-    /** Glob patterns of files that must not be imported. */
+    /** Glob patterns of files that must not be imported (this scope). */
     val blacklist: List<String> get() = section(SECTION_BLACKLIST)
 
-    /** Raw imported repository/path entries. */
+    /** Legacy raw imported repository entries of this file. */
     val repos: List<String> get() = section(SECTION_REPOS)
 
-    /**
-     * Imported repositories parsed from `[repos]` entries of the form `name = url[@ref]`.
-     * For https/ssh URLs the trailing `@ref` (branch/tag/sha) is only split off when it is not part
-     * of an `git@host:` scp-style prefix.
-     */
-    fun parsedRepos(): List<RepoSpec> = repos.mapNotNull { line ->
-        val eq = line.indexOf('=')
-        if (eq < 0) return@mapNotNull null
-        val name = line.substring(0, eq).trim()
-        val value = line.substring(eq + 1).trim()
-        if (name.isEmpty() || value.isEmpty()) return@mapNotNull null
-        if (value.startsWith("git@")) {
-            RepoSpec(name, value, null)
-        } else {
-            val at = value.lastIndexOf('@')
-            if (at > 0) RepoSpec(name, value.substring(0, at).trim(), value.substring(at + 1).trim())
-            else RepoSpec(name, value, null)
-        }
-    }
+    /** Ordered `[imports]` entries of a top-level index (`name = relative-config-path`). */
+    val imports: List<String> get() = section(SECTION_IMPORTS)
 
-    /** Raw class and variable redirection entries. */
+    /** Raw class and variable redirection entries (this scope). */
     val redirect: List<String> get() = section(SECTION_REDIRECT)
 
-    /** Raw [extend] entries of the form "<part> = <module>", mapping a slice to its owning module. */
+    /** Raw `[extend]` entries mapping a slice/part to its owning module (this scope). */
     val extend: List<String> get() = section(SECTION_EXTEND)
 
-    /** Module that owns the given slice/part, resolved from [extend]; null when unmapped. */
+    /** Module that owns the given slice/part, resolved from `[extend]`; null when unmapped. */
     fun moduleFor(part: String): String? =
         extend.firstNotNullOfOrNull { line ->
             val pair = line.split('=', ':', limit = 2)
             if (pair.size == 2 && pair[0].trim().equals(part, ignoreCase = true)) pair[1].trim() else null
         }
 
+    /** First `key = value` entry inside a section, used by per-repo `[repo]` metadata. */
+    private fun keyInSection(sectionName: String, key: String): String? =
+        section(sectionName).firstNotNullOfOrNull { line ->
+            val eq = line.indexOf('=')
+            if (eq < 0) null else {
+                val k = line.substring(0, eq).trim()
+                if (k.equals(key, ignoreCase = true)) line.substring(eq + 1).trim().ifEmpty { null } else null
+            }
+        }
+
+    /** Parse legacy `[repos]` entries of the form `name = url[@ref]`. */
+    fun parsedRepos(): List<RepoSpec> = repos.mapNotNull { line ->
+        val eq = line.indexOf('=')
+        if (eq < 0) return@mapNotNull null
+        val name = line.substring(0, eq).trim()
+        val value = line.substring(eq + 1).trim()
+        if (name.isEmpty() || value.isEmpty()) return@mapNotNull null
+        if (value.startsWith("git@")) RepoSpec(name, value, null)
+        else {
+            val at = value.lastIndexOf('@')
+            if (at > 0) RepoSpec(name, value.substring(0, at).trim(), value.substring(at + 1).trim())
+            else RepoSpec(name, value, null)
+        }
+    }
+
+    /**
+     * Ordered repositories to import. Preferred: `[imports]` (each `name = <path>` loads that repo's own
+     * config file, providing url/ref/module/part plus its redirect & blacklist); declaration order is the
+     * import order. Fallback (no `[imports]`): legacy `[repos]` with this file's global redirect/blacklist.
+     */
+    fun resolvedRepos(): List<RepoSpec> {
+        val out = ArrayList<RepoSpec>()
+        for (line in imports) {
+            val eq = line.indexOf('=')
+            if (eq < 0) continue
+            val name = line.substring(0, eq).trim()
+            val rel = line.substring(eq + 1).trim()
+            if (name.isEmpty() || rel.isEmpty()) continue
+            val file = resolvePath(rel) ?: continue
+            val sub = parse(file.readLines(), file.toAbsolutePath().parent)
+            val url = sub.keyInSection(SECTION_REPO, "url") ?: continue
+            val ref = sub.keyInSection(SECTION_REPO, "ref")
+            val module = sub.keyInSection(SECTION_REPO, "module") ?: name
+            val part = sub.keyInSection(SECTION_REPO, "part") ?: name
+            out += RepoSpec(name, url, ref, module, part, sub.redirect, sub.blacklist)
+        }
+        if (out.isNotEmpty()) return out
+        return parsedRepos().map { it.copy(module = moduleFor(it.name) ?: it.name, part = it.name, redirect = redirect, blacklist = blacklist) }
+    }
+
+    private fun resolvePath(rel: String): Path? {
+        baseDir?.let { val p = it.resolve(rel); if (p.exists()) return p }
+        val abs = try { Path.of(rel) } catch (e: Throwable) { null }
+        if (abs != null && abs.exists()) return abs
+        return null
+    }
+
     companion object {
+        const val SECTION_REPO = "repo"
         const val SECTION_REPOS = "repos"
+        const val SECTION_IMPORTS = "imports"
         const val SECTION_REDIRECT = "redirect"
         const val SECTION_BLACKLIST = "blacklist"
         const val SECTION_EXTEND = "extend"
 
         private fun normalize(name: String) = name.trim().lowercase()
 
-        val EMPTY = ImportConfig(emptyMap())
+        val EMPTY = ImportConfig(emptyMap(), null)
 
-        fun parse(lines: Iterable<String>): ImportConfig {
+        fun parse(lines: Iterable<String>, baseDir: Path? = null): ImportConfig {
             val collected = LinkedHashMap<String, MutableList<String>>()
             var current: String? = null
             for (raw in lines) {
                 val line = raw.trim()
-                if (line.isEmpty() || line.startsWith("#") || line.startsWith("//")) {
-                    continue
-                }
+                if (line.isEmpty() || line.startsWith("#") || line.startsWith("//")) continue
                 if (line.startsWith("[") && line.endsWith("]")) {
                     current = normalize(line.substring(1, line.length - 1))
                     collected.getOrPut(current) { mutableListOf() }
                     continue
                 }
-                // Ignore entries before any section header.
                 current?.let { collected.getValue(it).add(line) }
             }
-            return ImportConfig(collected)
+            return ImportConfig(collected, baseDir)
         }
 
-        fun parse(file: Path): ImportConfig = parse(file.readLines())
+        fun parse(file: Path): ImportConfig = parse(file.readLines(), file.toAbsolutePath().parent)
     }
 }
 
-/** A parsed `[repos]` entry: a logical [name], its git [url], and an optional branch/tag/sha [ref]. */
-data class RepoSpec(val name: String, val url: String, val ref: String?)
+/**
+ * A repository to import. [module] and [part] drive the `@ExtendModule` stamping; [redirect]/[blacklist]
+ * are this repository's own scopes. When built from the legacy global form, they carry the top-level values.
+ */
+data class RepoSpec(
+    val name: String,
+    val url: String,
+    val ref: String?,
+    val module: String = name,
+    val part: String = name,
+    val redirect: List<String> = emptyList(),
+    val blacklist: List<String> = emptyList(),
+)
