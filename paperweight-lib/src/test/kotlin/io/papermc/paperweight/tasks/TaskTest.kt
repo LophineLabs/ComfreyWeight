@@ -42,6 +42,12 @@ open class TaskTest {
         .withProjectDir(File(""))
         .build()
 
+    /** Project rooted at [projectDir], for tasks that resolve their output relative to the project dir. */
+    fun setupProject(projectDir: Path) = ProjectBuilder.builder()
+        .withGradleUserHomeDir(File("build"))
+        .withProjectDir(projectDir.toFile())
+        .build()
+
     fun setupDir(tempDir: Path, testResource: Path, name: String): Path {
         val temp = tempDir.resolve(name).toFile()
         temp.mkdir()
