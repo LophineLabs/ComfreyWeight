@@ -101,7 +101,8 @@ abstract class ImportExtendRepos : BaseTask() {
                     continue
                 }
                 root.walk().filter { it.isRegularFile() }.forEach { f ->
-                    val rel = root.relativize(f)
+                    // Preserve the repo-relative layout (keep src/main/java/...) so multiple roots merge without collisions.
+                    val rel = staging.relativize(f)
                     val dst = target.resolve(rel)
                     dst.parent.createDirectories()
                     Files.copy(f, dst, StandardCopyOption.REPLACE_EXISTING)
