@@ -159,6 +159,33 @@ abstract class ImportExtendRepos : BaseTask() {
             // so they are not an uncommitted diff that would leak into generated carpet patches.
             Git(target)("add", "-A").executeSilently(silenceErr = true)
             Git(target)("commit", "-m", "Import " + repo.name + "@" + ref + " (merged sources + redirect + @ExtendModule)", "--no-verify").runSilently(silenceErr = true)
+            // N4b-3: apply tracked source patches (fabric-strip etc.) on top of the base commit so in-tree
+            // edits are durable across the destructive re-import. Patch paths are relative to this repo target.
+            val patchDirName = repo.patchDir
+            if (!patchDirName.isNullOrBlank()) {
+                val pdir = layout.projectDirectory.dir(patchDirName).asFile.toPath()
+                if (Files.isDirectory(pdir)) {
+                    val patchFiles = Files.list(pdir).use { stream ->
+                        stream.filter { it.toString().endsWith(".patch") }.sorted().toList()
+                    }
+                    var applied = 0
+                    for (patch in patchFiles) {
+                        try {
+                            Git(target)("apply", "--whitespace=fix", patch.toAbsolutePath().toString()).executeSilently(silenceErr = true)
+                            applied++
+                        } catch (e: Throwable) {
+                            logger.warn("  source patch '" + patch.fileName + "' failed to apply on " + repo.name + ": " + e.message)
+                        }
+                    }
+                    if (applied > 0) {
+                        Git(target)("add", "-A").executeSilently(silenceErr = true)
+                        Git(target)("commit", "-m", "Apply " + applied + " carpet source patch(es) [carpet-module]", "--no-verify").runSilently(silenceErr = true)
+                    }
+                    logger.lifecycle("  source-patches " + patchDirName + ": applied " + applied + "/" + patchFiles.size)
+                } else {
+                    logger.warn("  patchDir '" + patchDirName + "' configured but not found at " + pdir)
+                }
+            }
             logger.lifecycle("Imported [imports] " + repo.name + "@" + ref + " -> " + projectRoot.relativize(target) +
                 " (module=" + repo.module + ", part=" + repo.part + ", sources=" + repo.sources.joinToString("+") + "): " +
                 copied + " files, " + rewritten + " redirected, " + stamped + " stamped, " + blacklisted + " blacklisted")

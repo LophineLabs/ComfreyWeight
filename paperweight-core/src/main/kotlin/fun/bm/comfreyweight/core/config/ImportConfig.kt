@@ -111,7 +111,8 @@ class ImportConfig private constructor(
             val part = sub.keyInSection(SECTION_REPO, "part") ?: name
             val path = sub.keyInSection(SECTION_REPO, "path") ?: name
             val sources = sub.section(SECTION_SOURCES).ifEmpty { listOf("src/main/java") }
-            out += RepoSpec(name, url, ref, module, part, path, sources, sub.redirect, sub.blacklist)
+            val patchDir = sub.keyInSection(SECTION_REPO, "patchDir")
+            out += RepoSpec(name, url, ref, module, part, path, sources, sub.redirect, sub.blacklist, patchDir)
         }
         if (out.isNotEmpty()) return out
         return parsedRepos().map { it.copy(module = moduleFor(it.name) ?: it.name, part = it.name, path = it.name, sources = listOf("src/main/java"), redirect = redirect, blacklist = blacklist) }
@@ -178,4 +179,6 @@ data class RepoSpec(
     val sources: List<String> = listOf("src/main/java"),
     val redirect: List<String> = emptyList(),
     val blacklist: List<String> = emptyList(),
+    /** Directory (relative to the importing project) with tracked patches applied to the imported tree after the base commit. */
+    val patchDir: String? = null,
 )
