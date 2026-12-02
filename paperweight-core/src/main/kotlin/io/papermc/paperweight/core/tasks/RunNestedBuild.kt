@@ -31,6 +31,7 @@ import kotlin.collections.set
 import kotlin.io.path.absolutePathString
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.internal.StartParameterInternal
+import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.Internal
@@ -45,6 +46,9 @@ abstract class RunNestedBuild : BaseTask() {
 
     @get:Input
     abstract val tasks: SetProperty<String>
+    /** Extra -P project properties handed to the nested build (e.g. carpetBase=true). */
+    @get:Input
+    abstract val extraProjectProperties: MapProperty<String, String>
 
     @get:Internal
     abstract val projectDir: DirectoryProperty
@@ -55,6 +59,7 @@ abstract class RunNestedBuild : BaseTask() {
     override fun init() {
         super.init()
         workDir.convention(project.upstreamsDirectory())
+        extraProjectProperties.convention(emptyMap())
     }
 
     @TaskAction
@@ -65,6 +70,7 @@ abstract class RunNestedBuild : BaseTask() {
         params.setTaskNames(tasks.get())
 
         params.projectProperties[UPSTREAM_WORK_DIR_PROPERTY] = workDir.path.absolutePathString()
+        params.projectProperties.putAll(extraProjectProperties.get())
 
         params.systemPropertiesArgs[PAPERWEIGHT_DEBUG] = System.getProperty(PAPERWEIGHT_DEBUG, "false")
 
