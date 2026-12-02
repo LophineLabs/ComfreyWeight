@@ -1,0 +1,2 @@
+// Present in the remote repo but must not be imported: only [sources] roots are copied.
+plugins { id("java") }
