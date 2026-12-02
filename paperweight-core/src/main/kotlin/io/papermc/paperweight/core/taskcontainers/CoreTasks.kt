@@ -108,6 +108,17 @@ class CoreTasks(
     }
 
     // Produce a reviewable [redirect] draft by matching the imported tree against the Minecraft sources.
+    // Populate the imported extension sources before the server consumes them via the added srcDirs.
+    // (applyAllPatches applies patches only; importExtendRepos fills carpet/fabric-carpet, which the fork
+    // build wires as a compile source set, so tie it to the compile/resource tasks here.)
+    init {
+        project.tasks.configureEach {
+            if (name == "compileJava" || name == "processResources") {
+                dependsOn(importExtendRepos)
+            }
+        }
+    }
+
     val generateRedirectDraft = tasks.register<GenerateRedirectDraft>("generateRedirectDraft") {
         group = GENERAL_TASK_GROUP
         description = "Generates a reviewable [redirect] draft by matching imported tree simple names against the target Minecraft sources"
