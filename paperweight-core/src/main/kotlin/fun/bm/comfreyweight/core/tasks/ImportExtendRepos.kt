@@ -45,9 +45,13 @@ abstract class ImportExtendRepos : BaseTask() {
     @get:Optional
     abstract val importConfig: RegularFileProperty
 
-    /** Tracked base directory (project-relative) holding the imported code trees; default <project>/carpet. */
+    /** Tracked base directory holding the imported code trees; default <root>/carpet. */
     @get:Internal
     abstract val reposDir: DirectoryProperty
+
+    /** Repository root the imported code trees live under (config-cache safe; defaults to the root project dir). */
+    @get:Internal
+    abstract val importRootDir: DirectoryProperty
 
     @get:Input
     abstract val annotationImport: Property<String>
@@ -58,7 +62,8 @@ abstract class ImportExtendRepos : BaseTask() {
 
     override fun init() {
         super.init()
-        reposDir.convention(layout.projectDirectory.dir("carpet"))
+        importRootDir.convention(layout.projectDirectory.dir(".."))
+        reposDir.convention(layout.projectDirectory.dir("../carpet"))
         annotationImport.convention("fun.bm.morninggloryclip.annotation.ExtendModule")
         repoFilter.convention("")
     }
@@ -76,7 +81,7 @@ abstract class ImportExtendRepos : BaseTask() {
             logger.lifecycle("No [imports]/[repos] configured; nothing to import")
             return
         }
-        val projectRoot = layout.projectDirectory.asFile.toPath()
+        val projectRoot = importRootDir.get().asFile.toPath()
         val importBase = projectRoot.resolve(cfg.importDir.trimStart('/'))
         reposDir.set(importBase.toFile())
         importBase.createDirectories()
