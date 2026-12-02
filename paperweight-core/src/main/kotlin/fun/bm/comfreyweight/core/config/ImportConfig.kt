@@ -55,8 +55,8 @@ class ImportConfig private constructor(
     /** Raw `[extend]` entries mapping a slice/part to its owning module (this scope). */
     val extend: List<String> get() = section(SECTION_EXTEND)
 
-    /** Top-level base directory (relative to the project) that imported repos are cloned under; default "carpet". */
-    val importDir: String get() = keyInSection(SECTION_SETTINGS, "importDir") ?: "carpet"
+    /** Top-level base directory (relative to the project) that imported repos are cloned under; default "undefined". */
+    val importDir: String get() = keyInSection(SECTION_SETTINGS, "importDir") ?: "undefined"
 
     /** Module that owns the given slice/part, resolved from `[extend]`; null when unmapped. */
     fun moduleFor(part: String): String? =
@@ -118,9 +118,13 @@ class ImportConfig private constructor(
     }
 
     private fun resolvePath(rel: String): Path? {
-        baseDir?.let { val p = it.resolve(rel); if (p.exists()) return p }
+        // Ensure paths are resolved relative to a consistent base - prefer explicit "/" paths first
+        rel.trimStart('/').ifEmpty { return@resolvePath null }
         val abs = try { Path.of(rel) } catch (e: Throwable) { null }
         if (abs != null && abs.exists()) return abs
+
+        // For backward compatibility, also attempt to resolve relative to the file's directory
+        baseDir?.let { val p = it.resolve(rel); if (p.exists()) return p }
         return null
     }
 
